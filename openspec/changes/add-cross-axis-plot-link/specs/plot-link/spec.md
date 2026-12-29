@@ -1,0 +1,121 @@
+## ADDED Requirements
+
+### Requirement: Independent endpoint coordinates
+
+DearCyGui SHALL expose `DrawPlotLink`, a drawing item for one solid segment
+within one `DrawInPlot`. It SHALL expose two writable numeric `(x, y)` points
+(`p1`, `p2`) and two writable `(X axis, Y axis)` pairs (`p1_axes`, `p2_axes`).
+Each endpoint SHALL default to `(0, 0)` on `(Axis.X1, Axis.Y1)` and use its own
+pair independently of the container's pair. The item SHALL accept a standard
+drawing `color` and a positive, finite `thickness_px` in display-space units.
+
+#### Scenario: Connect glyphs that use different axes
+- **WHEN** an application supplies the coordinates of a Y1 scatter marker and a Y2 custom series glyph, with the corresponding axis pair for each
+- **THEN** the segment SHALL connect those glyph positions, including when its parent is bound to the primary axes
+
+#### Scenario: Update a displayed glyph
+- **WHEN** the caller changes one point or its axis pair on an existing link
+- **THEN** the next rendered frame SHALL use the updated endpoint without recreating the link or changing the other endpoint's stored configuration
+
+#### Scenario: Reject invalid endpoint or style configuration
+- **WHEN** the caller assigns a malformed point, an axis pair of the wrong length, an unknown axis, a Y axis in the X position, an X axis in the Y position, or a zero, negative, or non-finite thickness
+- **THEN** the assignment SHALL raise a configuration error and SHALL NOT partially replace that property's previous value
+
+### Requirement: Frame-synchronous projection
+
+DearCyGui SHALL project each endpoint using its current assigned axis
+transforms in the native draw pass, without Python callbacks, persisted pixel
+positions, or caller-maintained offsets. It SHALL draw a straight segment
+between the resulting pixels with a width that is independent of plot zoom.
+
+#### Scenario: Pan or zoom only a secondary Y axis
+- **WHEN** user interaction changes the Y2 transform while Y1, the X transform, and the plot rectangle remain fixed
+- **THEN** the Y2 end SHALL follow its marker in the first rendered frame that reflects the new transform, and the Y1 end SHALL remain fixed
+- **AND** the same behavior SHALL apply to Y3 when it is the secondary axis in use
+
+#### Scenario: Change a horizontal transform or resize the plot
+- **WHEN** an X axis pans or zooms, or the plot rectangle changes size
+- **THEN** both endpoints SHALL coincide with their corresponding displayed markers in the same frame
+- **AND** if the endpoints use different X axes, each SHALL follow its own X transform
+
+### Requirement: Plot-local overlay behavior
+
+DearCyGui SHALL render the link only in an active `DrawInPlot` drawing pass in
+plot coordinates, honor the drawing item's and container's visibility, and
+clip the segment to the plot rectangle. A link SHALL NOT register its own
+legend item, submit fit points, or change which axes other drawings use.
+
+#### Scenario: Clip a segment that crosses the plot
+- **WHEN** the endpoints are outside the visible limits but the segment crosses the plot rectangle
+- **THEN** the visible portion SHALL render inside the rectangle and no part of the link SHALL be drawn outside it
+
+#### Scenario: Fit the plot with an outlying link
+- **WHEN** autofit runs for the same visible data with and without a link whose coordinates lie outside the data bounds
+- **THEN** the fitted axis limits SHALL be identical, even if `DrawInPlot.ignore_fit` is `False`
+
+#### Scenario: Draw alongside ordinary lines or outside the plot
+- **WHEN** a link and an ordinary `DrawLine` are drawn in the same `DrawInPlot`
+- **THEN** `DrawLine` SHALL continue to use the container's axes and its existing fit behavior
+- **AND** when a link is traversed by a non-plot draw list, it SHALL draw nothing without interfering with ordinary drawing items there
+
+### Requirement: Unavailable endpoint handling
+
+DearCyGui SHALL omit the entire segment for a frame when any referenced axis
+is disabled, a supplied coordinate is non-finite, or either projection is
+non-finite. It SHALL NOT substitute an axis or reuse a previous pixel position.
+
+#### Scenario: Disable and re-enable a secondary axis
+- **WHEN** a link references Y2 and that axis is disabled while the plot and overlay container remain visible
+- **THEN** the whole link SHALL disappear
+- **AND** re-enabling Y2 SHALL restore the link on that axis once both endpoints are projectable, without rebinding the item
+
+#### Scenario: An endpoint is temporarily unavailable
+- **WHEN** a previously drawable endpoint is assigned a non-finite coordinate or its projection becomes non-finite
+- **THEN** the segment SHALL be absent on that frame
+- **AND** the same item SHALL draw again as soon as both endpoints are usable
+
+### Requirement: Opt-in missing-endpoint warning
+
+`DrawPlotLink` SHALL expose a writable `warn_on_missing_endpoint` boolean that
+defaults to `False`. When enabled and exactly one endpoint is unavailable, the
+item SHALL draw a fixed display-size warning cross centered at the current
+projection of the other endpoint instead of a segment. The warning SHALL obey
+normal plot clipping and item and container visibility, contribute no fit
+points, and register no separate legend item.
+
+#### Scenario: Mark the remaining endpoint
+- **WHEN** `warn_on_missing_endpoint=True` and one endpoint uses a disabled axis or cannot be projected to finite pixels
+- **THEN** the cross SHALL appear at the other endpoint's current position in that frame, with no segment
+- **AND** panning or zooming the remaining endpoint's axes SHALL move the cross with that endpoint without changing the cross's display-space size
+- **AND** when both endpoints can be projected again, the segment SHALL replace the cross in the same frame
+
+#### Scenario: Do not warn by default or without a usable anchor
+- **WHEN** either endpoint is unavailable and `warn_on_missing_endpoint=False`, or when neither endpoint can be projected regardless of the setting
+- **THEN** the item SHALL draw neither a segment nor a warning
+
+#### Scenario: Do not treat clipping as failure
+- **WHEN** an endpoint's projection is finite but lies outside the plot rectangle
+- **THEN** the item SHALL NOT treat that endpoint as missing because it is off-screen
+- **AND** if the other endpoint is unavailable and warnings are enabled, the cross SHALL be clipped at its true projected position rather than moved inside the plot
+
+### Requirement: Standalone verification demo
+
+The repository SHALL include `Demos/plot_link_demo.py`, a standalone demo that
+runs with the rebuilt DearCyGui package and uses synthetic data without
+DearCyFi or external data sources. It SHALL open in a maximized window with
+separate **Scatter** and **Candles and Quotes** tabs.
+
+#### Scenario: Switch between full-window test plots
+- **WHEN** a developer selects either demo tab or resizes the window
+- **THEN** only the selected plot SHALL be visible and SHALL fill the available tab area below the controls and instructions
+
+#### Scenario: Exercise axis motion, clipping, and visibility locally
+- **WHEN** a developer selects the **Scatter** tab in the demo
+- **THEN** it SHALL display two scatter series on Y1 and Y2 in one plot and connect one marker from each series
+- **AND** the developer SHALL be able to move Y2 independently, pan a marker off-screen to observe clipping, and disable and re-enable Y2 to observe the warning and recovery
+- **AND** a separate series visibility control SHALL demonstrate that the demo can intentionally hide the series and its link together without a warning
+
+#### Scenario: Exercise links between custom drawn glyphs
+- **WHEN** a developer selects the **Candles and Quotes** tab in the demo
+- **THEN** it SHALL display candles and individual quote markers drawn in separate `DrawInPlot` containers on different Y axes
+- **AND** a link within that plot SHALL join one candle's close and one quote marker's center, with each end staying on its anchor when the developer pans or zooms either Y axis independently

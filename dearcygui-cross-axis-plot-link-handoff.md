@@ -2,7 +2,7 @@
 
 **Target:** `khazaddim/DearCyGui`, branch `Game_Controller_Build`, checked out in `C:\Chris\DearCyGui-upstream` (verified at `27ca845`). Do not start from the archived `DearCyGui-custom` checkout or the integration branch in `C:\Chris\DearCyGui`.
 
-**Status:** Design handoff only. Suggested OpenSpec change ID: `add-cross-axis-plot-link`. The API name and shape below are proposed, not implemented.
+**Status:** Expanded into the [OpenSpec change proposal](openspec/changes/add-cross-axis-plot-link/proposal.md). The API is proposed, not implemented.
 
 ## Why
 
@@ -27,7 +27,7 @@ with dcg.DrawInPlot(ctx, parent=plot, no_legend=True, ignore_fit=True):
     )
 ```
 
-In the native render pass, project each endpoint using `ImPlot::PlotToPixels(x, y, x_axis, y_axis)` with its **own** axes, then draw one straight segment on the plot draw list. Use the existing plot clipping; don't contribute endpoints to axis fitting. Skip drawing if a referenced axis is disabled or a point cannot be projected to finite pixels. Restrict the item to an active plot drawing context. The first version uses a solid line and does not connect across plots.
+In the native render pass, project each endpoint using `ImPlot::PlotToPixels(x, y, x_axis, y_axis)` with its **own** axes, then draw one straight segment on the plot draw list. Use the existing plot clipping; don't contribute endpoints to axis fitting. Omit the segment if a referenced axis is disabled or a point cannot be projected to finite pixels. The OpenSpec adds an opt-in `warn_on_missing_endpoint` flag to mark the remaining projectable endpoint with a warning cross. Restrict the item to an active plot drawing context. The first version uses a solid line and does not connect across plots.
 
 Because the projection runs during drawing, dragging or scaling Y2 moves only the endpoint assigned to Y2. Panning, zooming, and resizing use the current transform on the same frame. No Python axis-change callback, cached pixel position, or manually maintained offset is needed.
 
@@ -58,4 +58,4 @@ Paths are relative to the DearCyGui repository root.
 
 ## Next step in DearCyGui
 
-Open the target repository's `AGENTS.md` and `openspec/AGENTS.md`, check active changes and existing specs, then expand this handoff into a proposal, design, tasks, and spec delta. Validate with `openspec validate add-cross-axis-plot-link --strict` if that ID is used, and get approval before implementation. After implementation, use the target repository's DearCyGui build workflow to validate the rebuilt custom package before wiring the DearCyFi overlay.
+Review and approve the OpenSpec proposal before starting implementation. After implementation, use the target repository's DearCyGui build workflow to validate the rebuilt package before wiring the DearCyFi overlay.

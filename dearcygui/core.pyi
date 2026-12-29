@@ -8599,6 +8599,7 @@ class PlotAxisConfig(baseItem):
         Current maximum value of the axis range.
 
         Sets the upper bound of the visible range. Should be greater than min.
+        Assigning it applies once; it does not prevent panning or zooming.
         To reverse the axis direction, use the invert property instead of
         swapping min/max values.
 
@@ -8617,6 +8618,7 @@ class PlotAxisConfig(baseItem):
         Current minimum value of the axis range.
 
         Sets the lower bound of the visible range. Should be less than max.
+        Assigning it applies once; it does not prevent panning or zooming.
         To reverse the axis direction, use the invert property instead of
         swapping min/max values.
 
@@ -17646,6 +17648,115 @@ class DrawLine(drawingItem):
 
     @thickness.setter
     def thickness(self, value : float):
+        ...
+
+
+class DrawPlotLink(drawingItem):
+    """A solid segment between two independently axis-bound plot coordinates."""
+
+    def __init__(self, context: Context, *, arrow_p1: bool = False, arrow_p2: bool = False, arrow_size_px: float = 10.0, attach: Any = ..., before: 'drawingItem' | None = None, children: list[Never] = [], color: Color = [1.0, 1.0, 1.0, 1.0], next_sibling: 'drawingItem' | None = None, p1: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p1_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), p2: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p2_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), parent: 'DrawInWindow' | 'DrawInPlot' | 'ViewportDrawList' | 'drawingItem' | None = None, previous_sibling: 'drawingItem' | None = None, show: bool = True, thickness_px: float = 1.0, user_data: Any = ..., warn_on_missing_endpoint: bool = False, warning_size_px: float = 20.0):
+        ...
+
+    def configure(self, *, arrow_p1: bool = False, arrow_p2: bool = False, arrow_size_px: float = 10.0, children: list[Never] = [], color: Color = [1.0, 1.0, 1.0, 1.0], next_sibling: 'drawingItem' | None = None, p1: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p1_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), p2: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p2_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), parent: 'DrawInWindow' | 'DrawInPlot' | 'ViewportDrawList' | 'drawingItem' | None = None, previous_sibling: 'drawingItem' | None = None, show: bool = True, thickness_px: float = 1.0, user_data: Any = ..., warn_on_missing_endpoint: bool = False, warning_size_px: float = 20.0) -> None:
+        ...
+
+    @property
+    def arrow_p1(self) -> bool:
+        """Draw an open arrowhead pointing outward at p1; defaults to False."""
+        ...
+
+    @arrow_p1.setter
+    def arrow_p1(self, value: bool) -> None:
+        ...
+
+    @property
+    def arrow_p2(self) -> bool:
+        """Draw an open arrowhead pointing outward at p2; defaults to False."""
+        ...
+
+    @arrow_p2.setter
+    def arrow_p2(self, value: bool) -> None:
+        ...
+
+    @property
+    def arrow_size_px(self) -> float:
+        """Positive, finite arrowhead length and total width in display pixels; defaults to 10."""
+        ...
+
+    @arrow_size_px.setter
+    def arrow_size_px(self, value: float) -> None:
+        ...
+
+    @property
+    def p1(self) -> 'Coord':
+        """First (x, y) plot coordinate; non-finite values mark it unavailable."""
+        ...
+
+    @p1.setter
+    def p1(self, value: Sequence[float] | tuple[float, float] | 'Coord') -> None:
+        ...
+
+    @property
+    def p2(self) -> 'Coord':
+        """Second (x, y) plot coordinate; non-finite values mark it unavailable."""
+        ...
+
+    @p2.setter
+    def p2(self, value: Sequence[float] | tuple[float, float] | 'Coord') -> None:
+        ...
+
+    @property
+    def p1_axes(self) -> tuple[Axis, Axis]:
+        """Ordered (X1/X2/X3, Y1/Y2/Y3) axes for the first endpoint."""
+        ...
+
+    @p1_axes.setter
+    def p1_axes(self, value: tuple[Axis | str | int, Axis | str | int]) -> None:
+        ...
+
+    @property
+    def p2_axes(self) -> tuple[Axis, Axis]:
+        """Ordered (X1/X2/X3, Y1/Y2/Y3) axes for the second endpoint."""
+        ...
+
+    @p2_axes.setter
+    def p2_axes(self, value: tuple[Axis | str | int, Axis | str | int]) -> None:
+        ...
+
+    @property
+    def color(self) -> Color:
+        """RGBA color of the solid segment; defaults to opaque white."""
+        ...
+
+    @color.setter
+    def color(self, value: Color) -> None:
+        ...
+
+    @property
+    def thickness_px(self) -> float:
+        """Positive, finite width in display pixels; plot zoom does not scale it."""
+        ...
+
+    @thickness_px.setter
+    def thickness_px(self, value: float) -> None:
+        ...
+
+    @property
+    def warn_on_missing_endpoint(self) -> bool:
+        """Draw an amber cross at the remaining endpoint when exactly one is unavailable."""
+        ...
+
+    @warn_on_missing_endpoint.setter
+    def warn_on_missing_endpoint(self, value: bool) -> None:
+        ...
+
+    @property
+    def warning_size_px(self) -> float:
+        """Positive, finite width and height of the amber warning cross in display pixels; defaults to 20."""
+        ...
+
+    @warning_size_px.setter
+    def warning_size_px(self, value: float) -> None:
         ...
 
 

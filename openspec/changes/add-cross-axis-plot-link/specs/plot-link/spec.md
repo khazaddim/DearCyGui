@@ -38,6 +38,41 @@ between the resulting pixels with a width that is independent of plot zoom.
 - **THEN** both endpoints SHALL coincide with their corresponding displayed markers in the same frame
 - **AND** if the endpoints use different X axes, each SHALL follow its own X transform
 
+### Requirement: Optional endpoint arrowheads
+
+`DrawPlotLink` SHALL expose writable `arrow_p1` and `arrow_p2` booleans
+defaulting to `False` and a positive, finite `arrow_size_px` defaulting to
+`10.0`. The item SHALL draw open arrowheads pointing outward at the selected
+endpoints, using the segment's color and `thickness_px`. Arrowheads SHALL use
+display-space geometry, clip to the plot, and never affect fit or create a
+legend entry.
+
+#### Scenario: Select either or both arrowheads
+- **WHEN** the application enables `arrow_p1`, `arrow_p2`, or both on an existing link
+- **THEN** only the selected endpoints SHALL show outward-pointing heads in the next frame
+- **AND** disabling both SHALL restore the plain segment without recreating the link
+
+#### Scenario: Keep arrowheads aligned and fixed-size
+- **WHEN** the axes pan or zoom independently, or the plot resizes
+- **THEN** each enabled head SHALL follow its endpoint and the current screen-space segment direction in the same frame
+- **AND** its display-space size SHALL remain unchanged unless capped by the segment length
+- **AND** the head length SHALL be `arrow_size_px` and its total width SHALL equal its length
+
+#### Scenario: Handle short and coincident segments
+- **WHEN** the projected segment is shorter than the requested heads
+- **THEN** one head SHALL be capped at the segment length and two heads SHALL each be capped at half that length
+- **AND** coincident projected endpoints SHALL produce no heads
+
+#### Scenario: Suppress or clip arrowheads
+- **WHEN** an endpoint is unavailable, or the projected endpoints coincide
+- **THEN** no head SHALL be drawn
+- **AND** when an endpoint is finite but off-plot, its head SHALL clip normally rather than being pinned to the plot edge
+- **AND** unavailable endpoints SHALL suppress all heads even when a warning is drawn at the remaining endpoint
+
+#### Scenario: Validate head size
+- **WHEN** the caller assigns zero, a negative value, or a non-finite `arrow_size_px`
+- **THEN** the assignment SHALL raise a configuration error and retain the previous value
+
 ### Requirement: Plot-local overlay behavior
 
 DearCyGui SHALL render the link only in an active `DrawInPlot` drawing pass in
@@ -98,6 +133,17 @@ points, and register no separate legend item.
 - **THEN** the item SHALL NOT treat that endpoint as missing because it is off-screen
 - **AND** if the other endpoint is unavailable and warnings are enabled, the cross SHALL be clipped at its true projected position rather than moved inside the plot
 
+### Requirement: Configurable warning size
+
+`DrawPlotLink` SHALL expose a writable, positive, finite `warning_size_px`
+defaulting to `20.0`, specifying the cross's total display-space width and
+height. Its two strokes SHALL remain 2 pixels wide.
+
+#### Scenario: Configure warning size
+- **WHEN** the caller changes `warning_size_px` to a positive finite value
+- **THEN** the next frame SHALL render the warning with that display-space width and height, unchanged by plot zoom or theme line weight
+- **AND** assigning zero, a negative value, or a non-finite value SHALL raise a configuration error without replacing the previous size
+
 ### Requirement: Standalone verification demo
 
 The repository SHALL include `Demos/plot_link_demo.py`, a standalone demo that
@@ -114,8 +160,10 @@ separate **Scatter** and **Candles and Quotes** tabs.
 - **THEN** it SHALL display two scatter series on Y1 and Y2 in one plot and connect one marker from each series
 - **AND** the developer SHALL be able to move Y2 independently, pan a marker off-screen to observe clipping, and disable and re-enable Y2 to observe the warning and recovery
 - **AND** a separate series visibility control SHALL demonstrate that the demo can intentionally hide the series and its link together without a warning
+- **AND** separate links SHALL visibly illustrate p1-only, p2-only, and bidirectional arrowheads alongside the plain link
 
 #### Scenario: Exercise links between custom drawn glyphs
 - **WHEN** a developer selects the **Candles and Quotes** tab in the demo
 - **THEN** it SHALL display candles and individual quote markers drawn in separate `DrawInPlot` containers on different Y axes
 - **AND** a link within that plot SHALL join one candle's close and one quote marker's center, with each end staying on its anchor when the developer pans or zooms either Y axis independently
+- **AND** an arrowhead at the quote end SHALL demonstrate the feature on custom-drawn glyphs

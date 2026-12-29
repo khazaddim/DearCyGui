@@ -16,14 +16,19 @@ without changing their values or suggesting that they are simultaneous.
 - Project both endpoints during native rendering and draw a single solid
   segment on the clipped plot draw list. Omit the segment if either endpoint
   is unavailable. An opt-in warning draws a small cross at the remaining
-  projectable endpoint. Neither the line nor the warning affects axis fitting.
+  projectable endpoint; its display-space size is writable and defaults to 20
+  pixels. Neither the line nor the warning affects axis fitting.
+- Optionally draw open arrowheads at either or both endpoints, with a shared
+  display-space size. The arrowheads follow the same projections and clipping
+  as the segment and do not change the warning or fit behavior.
 - Let applications update either stored point or axis pair as displayed data
   changes. Ordinary plot interaction does not require application callbacks or
   updates to those properties.
 - Publish the Python API and add focused tests and a small standalone demo
   (`Demos/plot_link_demo.py`) to run against the rebuilt DearCyGui package.
   Give the scatter plot and the candle-and-quote plot their own full-window
-  tabs to show that links don't depend on a specific series type.
+  tabs to show that links don't depend on a specific series type, and illustrate
+  plain, p1-only, p2-only, and bidirectional links in the scatter plot.
   Keep `DrawLine` and existing `DrawInPlot` behavior unchanged.
 
 ## Impact

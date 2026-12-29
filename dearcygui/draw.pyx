@@ -20,17 +20,20 @@ from .core cimport drawingItem, \
     lock_gil_friendly, draw_drawing_children
 from .widget cimport SharedBool, SharedFloat, \
     SharedColor, SharedStr
-from .imgui_types cimport unparse_color, parse_color
+from .imgui_types cimport unparse_color, parse_color, check_Axis, make_Axis
 from .c_types cimport DCGMutex, DCGString, unique_lock, make_Vec2,\
     string_from_bytes, string_from_str, string_to_str, Vec4
 from .types cimport child_type, Coord, read_point, read_coord
+from .wrapper cimport implot
 
 from libcpp.algorithm cimport swap
 from libcpp.cmath cimport atan, atan2, sin, cos, sqrt, fabs, fmod, fmin, fmax
-from libc.math cimport M_PI
+from libc.math cimport M_PI, isfinite
+from libc.float cimport FLT_MAX
 from libc.stdint cimport int32_t
 from libcpp cimport bool
 from libcpp.vector cimport vector
+from cpython.sequence cimport PySequence_Check
 
 from .wrapper.delaunator cimport delaunator_get_triangles, DelaunationResult
 from .imgui cimport t_draw_polygon, t_draw_polyline,\
@@ -2454,6 +2457,262 @@ cdef class DrawLine(drawingItem):
             self._color,
             get_scaled_thickness(self.context, self._thickness)
         )
+
+
+cdef void read_link_point(double* target, value):
+    cdef double[2] point
+    if isinstance(value, (str, bytes)) or read_coord(point, value) != 2:
+        raise TypeError("A plot link point must contain exactly two numeric coordinates")
+    target[0] = point[0]
+    target[1] = point[1]
+
+
+cdef void read_link_axes(int32_t* target, value):
+    cdef int32_t x_axis, y_axis
+    if isinstance(value, (str, bytes)) or PySequence_Check(value) == 0 or len(value) != 2:
+        raise TypeError("A plot link axis pair must contain exactly two axes")
+    for axis in value:
+        if isinstance(axis, int) and not 0 <= axis <= 5:
+            raise ValueError(f"Invalid axis value: {axis}")
+    x_axis = check_Axis(value[0])
+    y_axis = check_Axis(value[1])
+    if x_axis < implot.ImAxis_X1 or x_axis > implot.ImAxis_X3:
+        raise ValueError("The first plot link axis must be X1, X2, or X3")
+    if y_axis < implot.ImAxis_Y1 or y_axis > implot.ImAxis_Y3:
+        raise ValueError("The second plot link axis must be Y1, Y2, or Y3")
+    target[0] = x_axis
+    target[1] = y_axis
+
+
+cdef void draw_link_arrowhead(imgui.ImDrawList* drawlist, imgui.ImVec2 tip,
+                              double ux, double uy, double length,
+                              uint32_t color, float thickness) noexcept nogil:
+    cdef double base_x = tip.x + ux * length
+    cdef double base_y = tip.y + uy * length
+    cdef double corner1_x = base_x - uy * length * 0.5
+    cdef double corner1_y = base_y + ux * length * 0.5
+    cdef double corner2_x = base_x + uy * length * 0.5
+    cdef double corner2_y = base_y - ux * length * 0.5
+    if fabs(corner1_x) > FLT_MAX or fabs(corner1_y) > FLT_MAX or \
+       fabs(corner2_x) > FLT_MAX or fabs(corner2_y) > FLT_MAX:
+        return
+    cdef imgui.ImVec2 corner1 = imgui.ImVec2(<float>corner1_x, <float>corner1_y)
+    cdef imgui.ImVec2 corner2 = imgui.ImVec2(<float>corner2_x, <float>corner2_y)
+    drawlist.AddLine(tip, corner1, <imgui.ImU32>color, thickness)
+    drawlist.AddLine(tip, corner2, <imgui.ImU32>color, thickness)
+
+
+cdef class DrawPlotLink(drawingItem):
+    """
+    Draws a solid segment between two independently axis-bound plot coordinates.
+
+    Only active DrawInPlot drawing children render. The link never contributes to
+    fitting; missing endpoints suppress the segment unless the optional warning
+    is enabled to mark the remaining endpoint.
+    """
+    def __cinit__(self):
+        self._p1_axes = [implot.ImAxis_X1, implot.ImAxis_Y1]
+        self._p2_axes = [implot.ImAxis_X1, implot.ImAxis_Y1]
+        self._color = 4294967295
+        self._thickness_px = 1.
+        self._arrow_size_px = 10.
+        self._warning_size_px = 20.
+
+    @property
+    def p1(self):
+        """First (x, y) plot coordinate; non-finite values mark it unavailable."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return Coord.build(self._p1)
+    @p1.setter
+    def p1(self, value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        read_link_point(self._p1, value)
+
+    @property
+    def p2(self):
+        """Second (x, y) plot coordinate; non-finite values mark it unavailable."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return Coord.build(self._p2)
+    @p2.setter
+    def p2(self, value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        read_link_point(self._p2, value)
+
+    @property
+    def p1_axes(self):
+        """Ordered (X1/X2/X3, Y1/Y2/Y3) axes for the first endpoint."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return (make_Axis(self._p1_axes[0]), make_Axis(self._p1_axes[1]))
+    @p1_axes.setter
+    def p1_axes(self, value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        read_link_axes(self._p1_axes, value)
+
+    @property
+    def p2_axes(self):
+        """Ordered (X1/X2/X3, Y1/Y2/Y3) axes for the second endpoint."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return (make_Axis(self._p2_axes[0]), make_Axis(self._p2_axes[1]))
+    @p2_axes.setter
+    def p2_axes(self, value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        read_link_axes(self._p2_axes, value)
+
+    @property
+    def color(self):
+        """RGBA color of the solid segment; defaults to opaque white."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        cdef float[4] color
+        unparse_color(color, self._color)
+        return list(color)
+    @color.setter
+    def color(self, value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        self._color = parse_color(value)
+
+    @property
+    def thickness_px(self):
+        """Positive, finite width in display pixels; plot zoom does not scale it."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return self._thickness_px
+    @thickness_px.setter
+    def thickness_px(self, double value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        if not isfinite(value) or value <= 0.:
+            raise ValueError("Plot link thickness must be positive and finite")
+        self._thickness_px = value
+
+    @property
+    def arrow_p1(self):
+        """Draw an open arrowhead pointing outward at p1; defaults to False."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return self._arrow_p1
+    @arrow_p1.setter
+    def arrow_p1(self, bint value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        self._arrow_p1 = value
+
+    @property
+    def arrow_p2(self):
+        """Draw an open arrowhead pointing outward at p2; defaults to False."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return self._arrow_p2
+    @arrow_p2.setter
+    def arrow_p2(self, bint value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        self._arrow_p2 = value
+
+    @property
+    def arrow_size_px(self):
+        """Positive, finite arrowhead length and total width in display pixels; defaults to 10."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return self._arrow_size_px
+    @arrow_size_px.setter
+    def arrow_size_px(self, double value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        if not isfinite(value) or value <= 0.:
+            raise ValueError("Plot link arrow size must be positive and finite")
+        self._arrow_size_px = value
+
+    @property
+    def warn_on_missing_endpoint(self):
+        """Draw an amber cross at the remaining endpoint when exactly one is unavailable."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return self._warn_on_missing_endpoint
+    @warn_on_missing_endpoint.setter
+    def warn_on_missing_endpoint(self, bint value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        self._warn_on_missing_endpoint = value
+
+    @property
+    def warning_size_px(self):
+        """Positive, finite width and height of the amber warning cross in display pixels; defaults to 20."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return self._warning_size_px
+    @warning_size_px.setter
+    def warning_size_px(self, double value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        if not isfinite(value) or value <= 0.:
+            raise ValueError("Plot link warning size must be positive and finite")
+        self._warning_size_px = value
+
+    cdef void draw(self, void* drawlist) noexcept nogil:
+        cdef unique_lock[DCGMutex] m = unique_lock[DCGMutex](self.mutex)
+        if not self._show or not self.context.viewport.in_plot_drawing_pass or \
+           not self.context.viewport.in_plot or drawlist == NULL:
+            return
+
+        cdef bint p1_available = False
+        cdef bint p2_available = False
+        cdef imgui.ImVec2 p1, p2, start, end
+        cdef imgui.ImDrawList* list_ptr = <imgui.ImDrawList*>drawlist
+        cdef float thickness = <float>fmin(self._thickness_px, <double>FLT_MAX)
+        cdef double dx, dy, length, head_length
+        cdef double warning_half, x_min, x_max, y_min, y_max
+        if self.context.viewport.enabled_axes[self._p1_axes[0]] and \
+           self.context.viewport.enabled_axes[self._p1_axes[1]] and \
+           isfinite(self._p1[0]) and isfinite(self._p1[1]):
+            p1 = implot.PlotToPixels(self._p1[0], self._p1[1],
+                                     self._p1_axes[0], self._p1_axes[1])
+            p1_available = isfinite(p1.x) and isfinite(p1.y)
+        if self.context.viewport.enabled_axes[self._p2_axes[0]] and \
+           self.context.viewport.enabled_axes[self._p2_axes[1]] and \
+           isfinite(self._p2[0]) and isfinite(self._p2[1]):
+            p2 = implot.PlotToPixels(self._p2[0], self._p2[1],
+                                     self._p2_axes[0], self._p2_axes[1])
+            p2_available = isfinite(p2.x) and isfinite(p2.y)
+
+        if p1_available and p2_available:
+            list_ptr.AddLine(p1, p2, <imgui.ImU32>self._color, thickness)
+            if self._arrow_p1 or self._arrow_p2:
+                dx = <double>p2.x - <double>p1.x
+                dy = <double>p2.y - <double>p1.y
+                length = sqrt(dx * dx + dy * dy)
+                if length > 0.:
+                    head_length = fmin(self._arrow_size_px, <double>FLT_MAX)
+                    head_length = fmin(head_length, length if not (self._arrow_p1 and self._arrow_p2) else length * 0.5)
+                    dx /= length
+                    dy /= length
+                    if self._arrow_p1:
+                        draw_link_arrowhead(list_ptr, p1, dx, dy, head_length, self._color, thickness)
+                    if self._arrow_p2:
+                        draw_link_arrowhead(list_ptr, p2, -dx, -dy, head_length, self._color, thickness)
+        elif self._warn_on_missing_endpoint and (p1_available or p2_available):
+            if p2_available:
+                p1 = p2
+            warning_half = fmin(self._warning_size_px * 0.5, <double>FLT_MAX)
+            x_min = fmin(fmax(<double>p1.x - warning_half, -<double>FLT_MAX), <double>FLT_MAX)
+            x_max = fmin(fmax(<double>p1.x + warning_half, -<double>FLT_MAX), <double>FLT_MAX)
+            y_min = fmin(fmax(<double>p1.y - warning_half, -<double>FLT_MAX), <double>FLT_MAX)
+            y_max = fmin(fmax(<double>p1.y + warning_half, -<double>FLT_MAX), <double>FLT_MAX)
+            start = imgui.ImVec2(<float>x_min, <float>y_min)
+            end = imgui.ImVec2(<float>x_max, <float>y_max)
+            list_ptr.AddLine(start, end, <imgui.ImU32>imgui.IM_COL32(255, 180, 45, 255), 2.)
+            start = imgui.ImVec2(<float>x_min, <float>y_max)
+            end = imgui.ImVec2(<float>x_max, <float>y_min)
+            list_ptr.AddLine(start, end, <imgui.ImU32>imgui.IM_COL32(255, 180, 45, 255), 2.)
 
 
 cdef class DrawPolyline(drawingItem):

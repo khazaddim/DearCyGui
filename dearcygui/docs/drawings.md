@@ -8,6 +8,7 @@ and in overhead (no state maintenance, drawcalls groupped as much as possible).
 The items to draw have their name beginning with `Draw`
 - `DrawArrow` draws an arrow
 - `DrawLine`, `DrawPolyLine` enable to draw one or several lines
+- `DrawPlotLink` connects two plot coordinates using independent endpoint axes
 - `DrawTriangle`, `DrawRect`, `DrawPolygon`, draws respectively a triangle, a rectangle, a polygon
 - `DrawCircle`, `DrawEllipse` draw a circle and an ellipse
 - `DrawingList` enables to group several items. It is useful (by subclassing it) to create custom objects.
@@ -27,6 +28,24 @@ Similarly the `radius` attribute of `DrawCircle` is scaled. To prevent this scal
 # Coordinate system
 
 The coordinate system in which Draw* commands reside depends on their parent. `DrawInWindow` creates a system with origin the position in the window, and such that 1 pixel = 1 unit (scaling put aside). `DrawInPlot` inherits the range from the selected axes of the `Plot`, which can be directly changed by setting the `min` and `max` attribute of the relevant axes. In all cases, the GPU clips elements that are outside of the region of the parent. Note it is possible to use `Plot` purely as a coordinate system by removing all default visual elements of a plot (legend, axes, etc). On the other hand, `DrawInPlot` enable optionnaly to appear in the legend of `Plot`, and thus Draw* elements can be used to create custom plot drawings.
+
+`DrawPlotLink` is a plot-only child of `DrawInPlot`. Set `p1` and `p2` to
+plot coordinates and `p1_axes` and `p2_axes` to ordered `(X, Y)` axis pairs;
+each defaults to `(Axis.X1, Axis.Y1)` independently of the container. The
+segment clips to the plot, never contributes to autofit, and has a positive
+`thickness_px` in display-space pixels (default `1.0`), unaffected by plot zoom
+or line-weight themes. Missing/non-finite coordinates or disabled axes omit the
+segment; `warn_on_missing_endpoint=True` optionally draws an amber cross at
+the remaining projectable endpoint. `warning_size_px` controls its width and
+height (default `20.0`); its strokes stay 2 display pixels wide. The item does
+not resolve series or records.
+Set `arrow_p1=True`, `arrow_p2=True`, or both to add open arrowheads pointing
+outward at those endpoints. `arrow_size_px` controls their length and total
+width (default `10.0`); their strokes use `thickness_px`. Heads stay fixed in
+display space and clip to the plot. Short segments shrink the heads to fit;
+coincident endpoints and missing endpoints draw no heads.
+With ImPlot's built-in interactions, dragging inside a plot pans X and all
+enabled Y axes; dragging an individual axis pans only that axis.
 
 # Events and `DrawInvisibleButton`
 

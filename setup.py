@@ -12,7 +12,7 @@ import shutil
 import subprocess
 
 # Fork of upstream 0.1.8 with 8-gamepad support and custom plot color bars.
-wip_version = "0.1.8+multicontroller.1"
+wip_version = "0.1.8+multicontroller.2" # increment from .1 to .2 for axes linking lines change
 # change to trigger build
 
 def version_number():

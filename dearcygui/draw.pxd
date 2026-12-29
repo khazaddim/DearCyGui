@@ -129,6 +129,20 @@ cdef class DrawLine(drawingItem):
     cdef void update_extremities(self) noexcept nogil
     cdef void draw(self, void*) noexcept nogil
 
+cdef class DrawPlotLink(drawingItem):
+    cdef double[2] _p1
+    cdef double[2] _p2
+    cdef int32_t[2] _p1_axes
+    cdef int32_t[2] _p2_axes
+    cdef uint32_t _color
+    cdef double _thickness_px
+    cdef double _arrow_size_px
+    cdef double _warning_size_px
+    cdef bint _arrow_p1
+    cdef bint _arrow_p2
+    cdef bint _warn_on_missing_endpoint
+    cdef void draw(self, void*) noexcept nogil
+
 cdef class DrawPolyline(drawingItem):
     cdef Pattern _pattern
     cdef uint32_t _color # imgui.ImU32

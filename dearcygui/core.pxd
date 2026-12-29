@@ -370,6 +370,7 @@ cdef class Viewport(baseItem):
     cdef Vec2 parent_pos # Coordinates (Viewport space) of the direct parent (skipping drawing item parents)
     cdef Vec2 parent_size # Content region size (in pixels) of the direct parent
     cdef bint in_plot # Current rendering occurs withing a plot
+    cdef bint in_plot_drawing_pass # Active DrawInPlot drawing-child traversal
     cdef bint plot_fit # Current plot is fitting the axes to the data
     cdef float thickness_multiplier # scale for the thickness of all lines (Draw*)
     cdef float size_multiplier # scale for the size of all Draw* elements.

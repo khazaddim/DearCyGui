@@ -34,7 +34,10 @@ with dcg.DrawInPlot(ctx, parent=plot, no_legend=True, ignore_fit=True):
         p2_axes=(dcg.Axis.X1, dcg.Axis.Y2),
         color=(180, 190, 210, 180),
         thickness_px=1.5,
+        arrow_p2=True,
+        arrow_size_px=10.0,
         warn_on_missing_endpoint=True,
+        warning_size_px=20.0,
     )
 ```
 
@@ -44,7 +47,10 @@ with dcg.DrawInPlot(ctx, parent=plot, no_legend=True, ignore_fit=True):
 | `p1_axes`, `p2_axes` | Writable ordered pairs with `X1`/`X2`/`X3` first and `Y1`/`Y2`/`Y3` second, each defaulting to `(X1, Y1)`. Follow the existing axis conversion conventions for enum, name, or integer input and return an `Axis` pair. An endpoint never inherits the container's pair. |
 | `color` | Standard DearCyGui drawing color, default opaque white. |
 | `thickness_px` | Positive, finite width in ImGui draw-list pixel units, default `1.0`. Neither plot zoom nor the plot theme's line weight scales that width. Normal framebuffer scaling still applies. |
+| `arrow_p1`, `arrow_p2` | Writable booleans, default `False`. Draw an open arrowhead pointing outward at `p1` or `p2`, respectively; both may be enabled together. |
+| `arrow_size_px` | Positive, finite display-space head length, default `10.0`; total head width is equal to its length. The head strokes use `thickness_px`. The size is independent of plot zoom and theme line weight. |
 | `warn_on_missing_endpoint` | Writable boolean, default `False`. When exactly one endpoint can be projected, draw a warning cross at that endpoint instead of the segment. |
+| `warning_size_px` | Positive, finite display-space width and height of the amber cross, default `20.0`. It is independent of plot zoom, theme line weight, and `thickness_px`; its two strokes use a fixed 2-pixel width. |
 | `show` | Inherited drawing-item visibility. |
 
 Use the existing coordinate, axis, and color conversion helpers with any
@@ -87,12 +93,27 @@ endpoint is unavailable on a frame, submit no segment; the same item resumes
 drawing when the endpoints are again usable. A drawing item traversed in a
 non-plot drawing context emits nothing and must not call ImPlot.
 
+### Optional endpoint arrowheads
+
+When both endpoints project, draw arrowheads on the same clipped draw list
+after the segment, using its color and thickness. Orient each head outward
+from the other projected endpoint in screen space. A head consists of two
+strokes meeting at its endpoint; its base is `arrow_size_px` pixels behind
+the tip and its two corners are `arrow_size_px / 2` pixels to either side.
+For short segments, cap a single head at the segment length and, when both
+heads are enabled, cap each at half the segment length so heads do not overlap.
+If the projected endpoints coincide, draw no heads because there is no
+direction. An unavailable endpoint suppresses all heads, even if the optional
+warning is drawn at the remaining endpoint. A head at an off-plot endpoint
+is clipped normally rather than pinned to the plot edge.
+
 ### Show an opt-in warning at the remaining endpoint
 
 When exactly one endpoint is unavailable, `warn_on_missing_endpoint=True`
 draws a small amber X centered at the other endpoint's current pixel position.
 Use fixed display-space strokes rather than a font glyph or a plot-coordinate
-symbol. Draw after the source series in the demo so the warning is visible over
+symbol. The cross spans `warning_size_px` in both directions, and its strokes
+remain 2 pixels wide. Draw after the source series in the demo so the warning is visible over
 the glyph it marks. The warning uses the same clipping and visibility rules
 as the segment, never affects fit, and has no separate legend item. A finite
 projection outside the plot is not a failure; do not pin the warning to the
@@ -153,7 +174,11 @@ The **Scatter** tab uses two small synthetic `PlotScatter` series on `(X1, Y1)`
 and `(X1, Y2)` with visibly different Y scales, and one link between a known
 marker from each series. Draw the link after both series and enable its
 missing-endpoint warning. Use built-in axis interactions for panning and
-zooming; no Python axis-change callbacks are needed.
+zooming; no Python axis-change callbacks are needed. Add separate links with
+an arrow at `p1` only, an arrow at `p2` only, and arrows at both ends; use
+distinct colors and on-screen labels to distinguish them from the plain link.
+Use 20 display pixels for the demo heads so they remain clearly distinguishable
+from the scatter markers without changing the API default.
 
 Include brief on-screen instructions and two separate controls for the scatter
 plot so a tester can distinguish clipping, an unavailable axis, and
@@ -165,6 +190,7 @@ intentional series hiding:
 | Pan the Y2 marker out of view | The segment clips at the plot boundary where it crosses it. There is no warning while both points still project. |
 | Disable, then re-enable Y2 | With the series otherwise shown, the link becomes an amber cross at the Y1 marker and returns to a segment when Y2 is enabled again. |
 | Hide, then show the Y2 series with Y2 enabled | The demo explicitly hides and restores the link alongside the series, with no warning. This is demo code, not automatic series detection by the link. |
+| Use the arrowed links | The p1, p2, and bidirectional examples visibly point outward at their selected markers and keep their heads aligned during pan, zoom, and resize. |
 
 In the **Candles and Quotes** tab, draw a few synthetic OHLC candles on `(X1, Y1)` with
 `DrawLine` wicks and `DrawRect` bodies in one `DrawInPlot`. Draw individual
@@ -173,7 +199,8 @@ Use a third `DrawInPlot` as the link overlay in that same plot. Connect a
 specific candle's close at `(candle_x, close)` to the center of a specific
 quote dot at `(quote_x, quote_value)`, using different X positions and Y
 scales. Pan or zoom Y2 independently to verify that the quote end follows the
-dot while the candle end stays on the close. This example needs no candle or
+dot while the candle end stays on the close. Add an arrow at the quote end
+to show that arrowheads also work on custom-drawn glyphs. This example needs no candle or
 quote lookup API, real timestamps, or links between the two plots.
 
 Use synthetic data only, with no DearCyFi or external service. After rebuilding

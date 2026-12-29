@@ -335,6 +335,7 @@ cdef class PlotAxisConfig(baseItem):
         Current minimum value of the axis range.
         
         Sets the lower bound of the visible range. Should be less than max.
+        Assigning it applies once; it does not prevent panning or zooming.
         To reverse the axis direction, use the invert property instead of
         swapping min/max values.
         """
@@ -355,6 +356,7 @@ cdef class PlotAxisConfig(baseItem):
         Current maximum value of the axis range.
         
         Sets the upper bound of the visible range. Should be greater than min.
+        Assigning it applies once; it does not prevent panning or zooming.
         To reverse the axis direction, use the invert property instead of
         swapping min/max values.
         """
@@ -1083,6 +1085,8 @@ cdef class PlotAxisConfig(baseItem):
                                    self._min,
                                    self._max,
                                    implot.ImPlotCond_Always)
+            # Apply the requested range now, then release ImPlot's range lock for input.
+            implot.SetupAxisLimits(axis, self._min, self._max, implot.ImPlotCond_Once)
         self._prev_min = self._min
         self._prev_max = self._max
 
@@ -3683,6 +3687,7 @@ cdef class DrawInPlot(plotElementWithLegend):
 
     cdef void draw(self) noexcept nogil:
         cdef unique_lock[DCGMutex] m = unique_lock[DCGMutex](self.mutex)
+        cdef bint previous_plot_drawing_pass
 
         # Check the axes are enabled
         if not(self._show) or \
@@ -3720,7 +3725,10 @@ cdef class DrawInPlot(plotElementWithLegend):
         self.context.viewport.parent_pos = ImVec2Vec2(implot.GetPlotPos())
 
         if render:
+            previous_plot_drawing_pass = self.context.viewport.in_plot_drawing_pass
+            self.context.viewport.in_plot_drawing_pass = True
             draw_drawing_children(self, implot.GetPlotDrawList())
+            self.context.viewport.in_plot_drawing_pass = previous_plot_drawing_pass
 
             if self._legend:
                 implot.EndItem()

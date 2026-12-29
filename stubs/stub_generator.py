@@ -478,6 +478,8 @@ def typename(object_class, instance, name, value):
             return "Sequence['PlotAxisConfig']"
         if issubclass(object_class, dcg.plotElement):
             return "tuple['Axis', 'Axis']"
+    if name in ("p1_axes", "p2_axes") and issubclass(object_class, dcg.DrawPlotLink):
+        return "tuple[Axis | str | int, Axis | str | int]"
 
     default = None if value is None else type(value).__name__
     if isinstance(value, list):
@@ -898,6 +900,8 @@ def generate_docstring_for_class(object_class, instance):
             elif isinstance(default_value, dcg.baseRefSizing):
                 # property read is always baseRefSizing
                 tname_read = "'baseRefSizing'"
+            elif property in ("p1_axes", "p2_axes") and issubclass(object_class, dcg.DrawPlotLink):
+                tname_read = "tuple[Axis, Axis]"
             elif property == "handlers" or property == "legend_handlers":
                 # handlers is always list of 'baseHandler'
                 tname_read = "list['baseHandler']"

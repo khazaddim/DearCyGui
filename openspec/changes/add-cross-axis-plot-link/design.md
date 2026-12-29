@@ -164,7 +164,7 @@ quote-matching rules stay with the host.
 
 ### Standalone verification demo
 
-Add `Demos/plot_link_demo.py` with a `TabBar` in a single window that starts
+Add `plot_link_demo.py` in the fork root with a `TabBar` in a single window that starts
 maximized. Put one plot per tab: **Scatter** and **Candles and Quotes**. Show
 only the selected plot, sized to fill the available width and height below
 the tab bar and its compact controls and instructions. Resize the plot with
@@ -208,7 +208,7 @@ and making the rebuilt package available to the project venv using the
 repository build workflow, launch from the repository root on Windows:
 
 ```powershell
-.\.venv\Scripts\python.exe .\Demos\plot_link_demo.py
+.\.venv\Scripts\python.exe .\plot_link_demo.py
 ```
 
 Verify that this launch imports the local rebuild, not an older installed

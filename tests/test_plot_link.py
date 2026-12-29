@@ -558,7 +558,7 @@ def test_outside_plot_and_ordinary_lines_before_and_after_link(ctx):
 
 
 def test_standalone_demo_tabs_fill_and_controls(ctx):
-    path = Path(__file__).resolve().parent.parent / "Demos" / "plot_link_demo.py"
+    path = Path(__file__).resolve().parent.parent / "plot_link_demo.py"
     spec = importlib.util.spec_from_file_location("plot_link_demo", path)
     demo = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(demo)

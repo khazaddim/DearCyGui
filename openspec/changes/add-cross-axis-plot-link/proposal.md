@@ -25,7 +25,7 @@ without changing their values or suggesting that they are simultaneous.
   changes. Ordinary plot interaction does not require application callbacks or
   updates to those properties.
 - Publish the Python API and add focused tests and a small standalone demo
-  (`Demos/plot_link_demo.py`) to run against the rebuilt DearCyGui package.
+  (`plot_link_demo.py` in the fork root) to run against the rebuilt DearCyGui package.
   Give the scatter plot and the candle-and-quote plot their own full-window
   tabs to show that links don't depend on a specific series type, and illustrate
   plain, p1-only, p2-only, and bidirectional links in the scatter plot.

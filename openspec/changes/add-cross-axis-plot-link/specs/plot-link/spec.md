@@ -146,7 +146,7 @@ height. Its two strokes SHALL remain 2 pixels wide.
 
 ### Requirement: Standalone verification demo
 
-The repository SHALL include `Demos/plot_link_demo.py`, a standalone demo that
+The repository SHALL include `plot_link_demo.py` in the fork root, a standalone demo that
 runs with the rebuilt DearCyGui package and uses synthetic data without
 DearCyFi or external data sources. It SHALL open in a maximized window with
 separate **Scatter** and **Candles and Quotes** tabs.

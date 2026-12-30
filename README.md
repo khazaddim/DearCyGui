@@ -29,6 +29,19 @@ preserve useful controller/color-bar compatibility targets, build hazards, and
 historical test results from the earlier merge attempt. They are reference
 material, not an active merge plan or validation of this worktree.
 
+### Fork-Local Rendering Fix
+
+Commit `4cc2b43081a6d0b430734868495dc2e9ae0f6a08` (`Use clipped joins for
+sharp thin polygon outlines`) is a fork-local fix, not part of either feature
+port or the fetched upstream `main` tip (`5acbe6a`). It changes
+`dearcygui/imgui.pyx` to keep thin outlines bounded at sharp closed corners,
+including nearly collinear triangles and polygons. The commit also added
+framebuffer regression cases to `tests/test_item_rect_pixels.py`; the later
+commit `b8cd9cb` deleted that file, so the test is not present in the current
+branch. If this fix is retained, restore that test separately and rerun it; if
+an upstream-equivalent fix appears, compare and verify it before dropping this
+one. The rendering change is still present on this branch.
+
 ### Post-Port Follow-Up: Native Visible-Range Volume Profile
 
 After both feature ports are complete and validated, extend the color bars to

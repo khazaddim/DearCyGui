@@ -34,6 +34,8 @@ with dcg.DrawInPlot(ctx, parent=plot, no_legend=True, ignore_fit=True):
         p2_axes=(dcg.Axis.X1, dcg.Axis.Y2),
         color=(180, 190, 210, 180),
         thickness_px=1.5,
+        bend_px=40.0,
+        curve_bias=0.35,
         arrow_p2=True,
         arrow_size_px=10.0,
         warn_on_missing_endpoint=True,
@@ -47,6 +49,8 @@ with dcg.DrawInPlot(ctx, parent=plot, no_legend=True, ignore_fit=True):
 | `p1_axes`, `p2_axes` | Writable ordered pairs with `X1`/`X2`/`X3` first and `Y1`/`Y2`/`Y3` second, each defaulting to `(X1, Y1)`. Follow the existing axis conversion conventions for enum, name, or integer input and return an `Axis` pair. An endpoint never inherits the container's pair. |
 | `color` | Standard DearCyGui drawing color, default opaque white. |
 | `thickness_px` | Positive, finite width in ImGui draw-list pixel units, default `1.0`. Neither plot zoom nor the plot theme's line weight scales that width. Normal framebuffer scaling still applies. |
+| `bend_px` | Writable finite signed maximum perpendicular displacement from the screen-space chord, in ImGui draw-list pixel units; default `0.0` draws the existing straight segment. A positive or negative value selects a side of the directed chord from `p1` to `p2`. |
+| `curve_bias` | Writable finite number in the inclusive range `[0.0, 1.0]`, default `0.5`. The midpoint is symmetric; smaller or larger values pull the bow toward `p1` or `p2`, respectively. It is a shape control, not a requested position for the maximum. |
 | `arrow_p1`, `arrow_p2` | Writable booleans, default `False`. Draw an open arrowhead pointing outward at `p1` or `p2`, respectively; both may be enabled together. |
 | `arrow_size_px` | Positive, finite display-space head length, default `10.0`; total head width is equal to its length. The head strokes use `thickness_px`. The size is independent of plot zoom and theme line weight. |
 | `warn_on_missing_endpoint` | Writable boolean, default `False`. When exactly one endpoint can be projected, draw a warning cross at that endpoint instead of the segment. |
@@ -55,8 +59,10 @@ with dcg.DrawInPlot(ctx, parent=plot, no_legend=True, ignore_fit=True):
 
 Use the existing coordinate, axis, and color conversion helpers with any
 additional shape, orientation, and range checks specific to the link. Validate
-each point or axis pair before replacing its stored value. A disabled axis is
-a valid configuration, not a setter error.
+each point, axis pair, or shape property before replacing its stored value;
+reject non-finite bend or bias and bias outside `[0.0, 1.0]` without changing
+the previous property value. A disabled axis is a valid configuration, not a
+setter error.
 
 ### Draw inside the owning plot, without affecting fit
 
@@ -75,12 +81,12 @@ a valid configuration, not a setter error.
    save and restore it around drawing traversal, before legend popup UI.
 3. Use explicit `PlotToPixels` calls after plot setup for each point with
    enabled axes and finite coordinates. Treat a non-finite projection as an
-   unavailable endpoint. If both endpoints project, submit one screen-space
-   segment to the draw list passed to the child, respecting its existing clip
-   rectangle. Use the native transforms for scale and inversion rather than
-   interpolating axis limits manually. Do not discard an otherwise valid
-   segment just because its endpoints are outside the plot: it can cross the
-   visible area.
+   unavailable endpoint. If both endpoints project, construct and submit the
+   screen-space straight or curved link to the draw list passed to the child,
+   respecting its existing clip rectangle. Use the native transforms for scale
+   and inversion rather than interpolating axis limits manually. Do not discard
+   an otherwise valid link just because its endpoints are outside the plot: its
+   path can cross the visible area.
 4. Do not use the single-pair coordinate conversion helper, call `SetAxes` or
    fit functions from the link, or start a separate ImPlot item. The link never
    changes autofit, even if its `DrawInPlot` also contains regular drawings and
@@ -89,23 +95,60 @@ a valid configuration, not a setter error.
 
 Run projection and drawing in the native render path under the usual item
 locking. Store only input coordinates and axes, not transformed pixels. If an
-endpoint is unavailable on a frame, submit no segment; the same item resumes
+endpoint is unavailable on a frame, submit no link path; the same item resumes
 drawing when the endpoints are again usable. A drawing item traversed in a
 non-plot drawing context emits nothing and must not call ImPlot.
+
+### Screen-space curve geometry
+
+Let `A` and `B` be the independently projected endpoints in ImGui draw-list
+coordinates, `d = B - A`, and `n = (-d.y, d.x) / length(d)`. Thus, for a
+left-to-right horizontal link, positive bend bows down in screen coordinates.
+The sign is relative to the directed chord, so reversing the endpoints reverses
+which physical side a given sign selects.
+
+For distinct endpoints and nonzero bend, draw a cubic Bézier from `A` to `B`.
+With `b = curve_bias`, define
+
+```text
+g(t) = 3 * t * (1 - t) * ((1 - t) * (1 - b) + t * b)
+M = max(g(t), 0 <= t <= 1)
+C1 = A + d / 3     + n * bend_px * (1 - b) / M
+C2 = A + 2 * d / 3 + n * bend_px * b / M
+```
+
+Generate `C1` and `C2` internally each frame; they are not record anchors or
+public properties. `M` is positive throughout the allowed bias range and can
+be computed from the interior maximum of the cubic rather than sampled per
+frame. This normalization makes the maximum signed perpendicular displacement
+exactly `bend_px`. At `b=0.5` the bow is symmetric; smaller and larger values
+pull it toward `A` and `B`, respectively. The value of `b` is not the fraction
+of the chord where the maximum occurs. Use the draw-list's curve tessellation
+and clipping, keeping the pixel-space bow independent of axis zoom and theme
+line weight. Projection may still move or rotate the chord each frame.
+
+For `bend_px=0`, use the existing straight-line path and arrow geometry,
+regardless of bias. When the projected endpoints coincide, the chord has no
+normal: use that same straight-line path and draw no arrowheads, regardless of
+bend or bias. Do not alter the stored shape properties when either case occurs;
+the curve returns if the endpoints later separate.
 
 ### Optional endpoint arrowheads
 
 When both endpoints project, draw arrowheads on the same clipped draw list
-after the segment, using its color and thickness. Orient each head outward
-from the other projected endpoint in screen space. A head consists of two
-strokes meeting at its endpoint; its base is `arrow_size_px` pixels behind
-the tip and its two corners are `arrow_size_px / 2` pixels to either side.
-For short segments, cap a single head at the segment length and, when both
-heads are enabled, cap each at half the segment length so heads do not overlap.
-If the projected endpoints coincide, draw no heads because there is no
-direction. An unavailable endpoint suppresses all heads, even if the optional
-warning is drawn at the remaining endpoint. A head at an off-plot endpoint
-is clipped normally rather than pinned to the plot edge.
+after the link path, using its color and thickness. For a curve, orient each
+head outward along its endpoint tangent: opposite `C1 - A` at `p1`, and along
+`B - C2` at `p2`. For a straight link, use the existing chord direction. A
+head consists of two strokes meeting at its endpoint; its base is
+`arrow_size_px` pixels behind the tip and its two corners are
+`arrow_size_px / 2` pixels to either side. Preserve the existing short-link
+cap based on projected chord length: cap a single head at that length and,
+when both heads are enabled, cap each at half that length. For curves this cap
+is not a guarantee that the heads cannot overlap. If the projected endpoints
+coincide, draw no heads because there is no direction. An unavailable endpoint
+suppresses all heads, even if the optional warning is drawn at the remaining
+endpoint. A head at an off-plot endpoint is clipped normally rather than pinned
+to the plot edge.
 
 ### Show an opt-in warning at the remaining endpoint
 
@@ -165,9 +208,9 @@ quote-matching rules stay with the host.
 ### Standalone verification demo
 
 Add `plot_link_demo.py` in the fork root with a `TabBar` in a single window that starts
-maximized. Put one plot per tab: **Scatter** and **Candles and Quotes**. Show
-only the selected plot, sized to fill the available width and height below
-the tab bar and its compact controls and instructions. Resize the plot with
+maximized. Put one plot per tab: **Scatter**, **Candles and Quotes**, and
+**Performance**. Show only the selected plot, sized to fill the available
+width and height below the tab bar and its compact controls and instructions. Resize the plot with
 the window rather than using a fixed plot size.
 
 The **Scatter** tab uses two small synthetic `PlotScatter` series on `(X1, Y1)`
@@ -182,7 +225,9 @@ from the scatter markers without changing the API default.
 
 Include brief on-screen instructions and two separate controls for the scatter
 plot so a tester can distinguish clipping, an unavailable axis, and
-intentional series hiding:
+intentional series hiding. Add interactive bend and bias controls for at least
+one link, allowing zero and both bend signs and the full bias range, including
+`0.5`. Keep at least one straight link visible for comparison:
 
 | Action | Expected result |
 | --- | --- |
@@ -191,6 +236,7 @@ intentional series hiding:
 | Disable, then re-enable Y2 | With the series otherwise shown, the link becomes an amber cross at the Y1 marker and returns to a segment when Y2 is enabled again. |
 | Hide, then show the Y2 series with Y2 enabled | The demo explicitly hides and restores the link alongside the series, with no warning. This is demo code, not automatic series detection by the link. |
 | Use the arrowed links | The p1, p2, and bidirectional examples visibly point outward at their selected markers and keep their heads aligned during pan, zoom, and resize. |
+| Change bend and bias | Zero bend is straight; positive and negative values bow to opposite sides. Bias `0.5` is symmetric, and values on either side pull the bow toward the corresponding endpoint without detaching the anchors. Arrowheads on a curved link follow its endpoint tangents. |
 
 In the **Candles and Quotes** tab, draw a few synthetic OHLC candles on `(X1, Y1)` with
 `DrawLine` wicks and `DrawRect` bodies in one `DrawInPlot`. Draw individual
@@ -201,7 +247,42 @@ quote dot at `(quote_x, quote_value)`, using different X positions and Y
 scales. Pan or zoom Y2 independently to verify that the quote end follows the
 dot while the candle end stays on the close. Add an arrow at the quote end
 to show that arrowheads also work on custom-drawn glyphs. This example needs no candle or
-quote lookup API, real timestamps, or links between the two plots.
+quote lookup API, real timestamps, or links between the two plots. Show a
+nonzero-bend link here so the curve can also be inspected between a candle and
+a quote marker.
+
+### Demo performance comparison
+
+The **Performance** tab uses one plot and a deterministic set of synthetic
+cross-axis links, with configurable counts from zero through at least 2,000
+and convenient presets for 0, 100, 1,000, and 2,000 links. Provide straight
+and curved modes using the same endpoints, axes, item count, styling, and plot
+geometry. The curved mode uses a configurable nonzero bend and bias; do not
+recreate the workload or change link properties every frame. Include controls
+for changing the count, switching mode, resetting the measurement, and enabling
+or disabling vsync. Keep the plot interactive so a tester can also observe
+frame behavior during axis pan and zoom.
+
+Use the existing `ctx.viewport.metrics` values collected after each rendered
+frame. Display the sample count and a rolling mean and 95th-percentile of
+`delta_rendering` in milliseconds for CPU UI traversal and draw-command
+creation, plus the same statistics for `delta_whole_frame` and FPS calculated
+as the inverse of the mean whole-frame time. Display vsync state and rendered
+vertex and index counts; label the timings as viewport-wide, not isolated link
+or GPU timings. Continue rendering without waiting for input. Discard 30 warmup
+frames and then retain the latest 120 samples; reset samples and warmup on a
+workload, shape, vsync, or selected-tab change, as well as on manual reset.
+Show the sample count but no timing statistics until all 120 samples are
+available. Compute the 95th percentile by the nearest-rank method.
+
+For comparisons, hold the window size, plot limits, link count, arrow settings,
+and other controls fixed; turn vsync off where supported, reset, and allow the
+sample window to fill before recording each mode. The zero-link case provides
+an approximate viewport baseline, not a subtraction that claims to isolate the
+curve's cost. Frame and presentation timings can still be limited by display,
+GPU, OS scheduling, or other UI work. No machine-independent performance
+threshold is implied; retain the measured workload and sample definitions with
+any reported result.
 
 Use synthetic data only, with no DearCyFi or external service. After rebuilding
 and making the rebuilt package available to the project venv using the

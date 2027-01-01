@@ -2,8 +2,8 @@
 
 ### Requirement: Independent endpoint coordinates
 
-DearCyGui SHALL expose `DrawPlotLink`, a drawing item for one solid segment
-within one `DrawInPlot`. It SHALL expose two writable numeric `(x, y)` points
+DearCyGui SHALL expose `DrawPlotLink`, a drawing item for one solid straight or
+curved link within one `DrawInPlot`. It SHALL expose two writable numeric `(x, y)` points
 (`p1`, `p2`) and two writable `(X axis, Y axis)` pairs (`p1_axes`, `p2_axes`).
 Each endpoint SHALL default to `(0, 0)` on `(Axis.X1, Axis.Y1)` and use its own
 pair independently of the container's pair. The item SHALL accept a standard
@@ -25,8 +25,8 @@ drawing `color` and a positive, finite `thickness_px` in display-space units.
 
 DearCyGui SHALL project each endpoint using its current assigned axis
 transforms in the native draw pass, without Python callbacks, persisted pixel
-positions, or caller-maintained offsets. It SHALL draw a straight segment
-between the resulting pixels with a width that is independent of plot zoom.
+positions, or caller-maintained offsets. It SHALL draw the link between the
+resulting pixels with a width that is independent of plot zoom.
 
 #### Scenario: Pan or zoom only a secondary Y axis
 - **WHEN** user interaction changes the Y2 transform while Y1, the X transform, and the plot rectangle remain fixed
@@ -38,29 +38,65 @@ between the resulting pixels with a width that is independent of plot zoom.
 - **THEN** both endpoints SHALL coincide with their corresponding displayed markers in the same frame
 - **AND** if the endpoints use different X axes, each SHALL follow its own X transform
 
+### Requirement: Screen-space bend and bias
+
+`DrawPlotLink` SHALL expose writable `bend_px` and `curve_bias` properties.
+`bend_px` SHALL be finite and signed, defaulting to `0.0`; `curve_bias` SHALL be
+finite in `[0.0, 1.0]`, defaulting to `0.5`. For distinct projected endpoints
+and nonzero bend, the item SHALL generate a screen-space cubic Bézier without
+introducing additional record anchors.
+
+#### Scenario: Preserve straight links by default
+- **WHEN** `bend_px` is zero, including with a non-default `curve_bias`
+- **THEN** the item SHALL use the existing straight-line path and arrow geometry
+- **AND** changing the bias SHALL NOT move either endpoint
+
+#### Scenario: Change the side and magnitude of the bow
+- **WHEN** the caller sets a nonzero finite `bend_px` on a link with distinct projected endpoints
+- **THEN** the mathematical curve SHALL join the same independently projected anchors and bow to the specified side by a maximum perpendicular displacement of `abs(bend_px)` ImGui draw-list pixel units before tessellation and rasterization
+- **AND** a positive bend SHALL use the normal `(-dy, dx)` to the directed chord from `p1` to `p2`, while a negative bend SHALL use the opposite side
+- **AND** reversing the sign SHALL mirror the bow across the projected chord without moving the anchors
+- **AND** panning, zooming, or resizing SHALL recompute the curve from the current projections while retaining its pixel-space bend magnitude, subject to normal framebuffer scaling
+
+#### Scenario: Bias the shape toward either endpoint
+- **WHEN** the caller sets `curve_bias` to `0.5`
+- **THEN** the bow SHALL be symmetric about the chord midpoint
+- **AND** values below `0.5` SHALL pull the bow toward `p1`, while values above `0.5` SHALL pull it toward `p2`
+- **AND** the bias SHALL control shape rather than specifying the exact chord fraction of the maximum bend
+
+#### Scenario: Reject invalid curve properties
+- **WHEN** the caller assigns a non-finite `bend_px` or a non-finite or out-of-range `curve_bias`
+- **THEN** the assignment SHALL raise a configuration error and SHALL NOT replace that property's previous value
+- **AND** both bias endpoints `0.0` and `1.0` SHALL be accepted
+
+#### Scenario: Handle coincident projected endpoints
+- **WHEN** both endpoints project to the same pixel, regardless of the stored bend or bias
+- **THEN** the item SHALL use the existing coincident straight-line behavior and draw no arrowheads
+- **AND** the stored shape properties SHALL remain unchanged and apply again when the projections separate
+
 ### Requirement: Optional endpoint arrowheads
 
 `DrawPlotLink` SHALL expose writable `arrow_p1` and `arrow_p2` booleans
 defaulting to `False` and a positive, finite `arrow_size_px` defaulting to
 `10.0`. The item SHALL draw open arrowheads pointing outward at the selected
-endpoints, using the segment's color and `thickness_px`. Arrowheads SHALL use
+endpoints, using the link's color and `thickness_px`. Arrowheads SHALL use
 display-space geometry, clip to the plot, and never affect fit or create a
 legend entry.
 
 #### Scenario: Select either or both arrowheads
 - **WHEN** the application enables `arrow_p1`, `arrow_p2`, or both on an existing link
 - **THEN** only the selected endpoints SHALL show outward-pointing heads in the next frame
-- **AND** disabling both SHALL restore the plain segment without recreating the link
+- **AND** disabling both SHALL remove the heads without changing the straight or curved path or recreating the link
 
 #### Scenario: Keep arrowheads aligned and fixed-size
 - **WHEN** the axes pan or zoom independently, or the plot resizes
-- **THEN** each enabled head SHALL follow its endpoint and the current screen-space segment direction in the same frame
-- **AND** its display-space size SHALL remain unchanged unless capped by the segment length
-- **AND** the head length SHALL be `arrow_size_px` and its total width SHALL equal its length
+- **THEN** each enabled head SHALL follow its endpoint and the outward screen-space path tangent in the same frame, using the chord direction for a straight link
+- **AND** its display-space size SHALL remain unchanged unless capped by the projected chord length
+- **AND** the uncapped head length SHALL be `arrow_size_px` and its total width SHALL equal its actual length
 
 #### Scenario: Handle short and coincident segments
-- **WHEN** the projected segment is shorter than the requested heads
-- **THEN** one head SHALL be capped at the segment length and two heads SHALL each be capped at half that length
+- **WHEN** the projected chord is shorter than the requested heads, whether the link is straight or curved
+- **THEN** one head SHALL be capped at the chord length and two heads SHALL each be capped at half that length
 - **AND** coincident projected endpoints SHALL produce no heads
 
 #### Scenario: Suppress or clip arrowheads
@@ -77,12 +113,16 @@ legend entry.
 
 DearCyGui SHALL render the link only in an active `DrawInPlot` drawing pass in
 plot coordinates, honor the drawing item's and container's visibility, and
-clip the segment to the plot rectangle. A link SHALL NOT register its own
+clip the link path to the plot rectangle. A link SHALL NOT register its own
 legend item, submit fit points, or change which axes other drawings use.
 
 #### Scenario: Clip a segment that crosses the plot
 - **WHEN** the endpoints are outside the visible limits but the segment crosses the plot rectangle
 - **THEN** the visible portion SHALL render inside the rectangle and no part of the link SHALL be drawn outside it
+
+#### Scenario: Clip a curve that enters the plot
+- **WHEN** both endpoints project outside the plot rectangle but a curved link enters it
+- **THEN** the visible portion of the curve SHALL render inside the rectangle without treating either endpoint as unavailable
 
 #### Scenario: Fit the plot with an outlying link
 - **WHEN** autofit runs for the same visible data with and without a link whose coordinates lie outside the data bounds
@@ -95,7 +135,7 @@ legend item, submit fit points, or change which axes other drawings use.
 
 ### Requirement: Unavailable endpoint handling
 
-DearCyGui SHALL omit the entire segment for a frame when any referenced axis
+DearCyGui SHALL omit the entire link path for a frame when any referenced axis
 is disabled, a supplied coordinate is non-finite, or either projection is
 non-finite. It SHALL NOT substitute an axis or reuse a previous pixel position.
 
@@ -106,7 +146,7 @@ non-finite. It SHALL NOT substitute an axis or reuse a previous pixel position.
 
 #### Scenario: An endpoint is temporarily unavailable
 - **WHEN** a previously drawable endpoint is assigned a non-finite coordinate or its projection becomes non-finite
-- **THEN** the segment SHALL be absent on that frame
+- **THEN** the link path SHALL be absent on that frame
 - **AND** the same item SHALL draw again as soon as both endpoints are usable
 
 ### Requirement: Opt-in missing-endpoint warning
@@ -114,19 +154,19 @@ non-finite. It SHALL NOT substitute an axis or reuse a previous pixel position.
 `DrawPlotLink` SHALL expose a writable `warn_on_missing_endpoint` boolean that
 defaults to `False`. When enabled and exactly one endpoint is unavailable, the
 item SHALL draw a fixed display-size warning cross centered at the current
-projection of the other endpoint instead of a segment. The warning SHALL obey
+projection of the other endpoint instead of the link path. The warning SHALL obey
 normal plot clipping and item and container visibility, contribute no fit
 points, and register no separate legend item.
 
 #### Scenario: Mark the remaining endpoint
 - **WHEN** `warn_on_missing_endpoint=True` and one endpoint uses a disabled axis or cannot be projected to finite pixels
-- **THEN** the cross SHALL appear at the other endpoint's current position in that frame, with no segment
+- **THEN** the cross SHALL appear at the other endpoint's current position in that frame, with no link path
 - **AND** panning or zooming the remaining endpoint's axes SHALL move the cross with that endpoint without changing the cross's display-space size
-- **AND** when both endpoints can be projected again, the segment SHALL replace the cross in the same frame
+- **AND** when both endpoints can be projected again, the configured link path SHALL replace the cross in the same frame
 
 #### Scenario: Do not warn by default or without a usable anchor
 - **WHEN** either endpoint is unavailable and `warn_on_missing_endpoint=False`, or when neither endpoint can be projected regardless of the setting
-- **THEN** the item SHALL draw neither a segment nor a warning
+- **THEN** the item SHALL draw neither a link path nor a warning
 
 #### Scenario: Do not treat clipping as failure
 - **WHEN** an endpoint's projection is finite but lies outside the plot rectangle
@@ -149,7 +189,7 @@ height. Its two strokes SHALL remain 2 pixels wide.
 The repository SHALL include `plot_link_demo.py` in the fork root, a standalone demo that
 runs with the rebuilt DearCyGui package and uses synthetic data without
 DearCyFi or external data sources. It SHALL open in a maximized window with
-separate **Scatter** and **Candles and Quotes** tabs.
+separate **Scatter**, **Candles and Quotes**, and **Performance** tabs.
 
 #### Scenario: Switch between full-window test plots
 - **WHEN** a developer selects either demo tab or resizes the window
@@ -161,9 +201,25 @@ separate **Scatter** and **Candles and Quotes** tabs.
 - **AND** the developer SHALL be able to move Y2 independently, pan a marker off-screen to observe clipping, and disable and re-enable Y2 to observe the warning and recovery
 - **AND** a separate series visibility control SHALL demonstrate that the demo can intentionally hide the series and its link together without a warning
 - **AND** separate links SHALL visibly illustrate p1-only, p2-only, and bidirectional arrowheads alongside the plain link
+- **AND** bend and bias controls SHALL allow a developer to compare straight and curved links, exercise both bend signs and the full bias range, and observe tangent-aligned curved arrowheads
 
 #### Scenario: Exercise links between custom drawn glyphs
 - **WHEN** a developer selects the **Candles and Quotes** tab in the demo
 - **THEN** it SHALL display candles and individual quote markers drawn in separate `DrawInPlot` containers on different Y axes
 - **AND** a link within that plot SHALL join one candle's close and one quote marker's center, with each end staying on its anchor when the developer pans or zooms either Y axis independently
-- **AND** an arrowhead at the quote end SHALL demonstrate the feature on custom-drawn glyphs
+- **AND** a nonzero-bend link with an arrowhead at the quote end SHALL demonstrate the features on custom-drawn glyphs
+
+#### Scenario: Compare straight and curved link performance
+- **WHEN** a developer selects the **Performance** tab
+- **THEN** it SHALL provide a deterministic synthetic cross-axis workload with configurable counts from zero through at least 2,000 links, including presets for 0, 100, 1,000, and 2,000
+- **AND** straight and curved modes SHALL use the same endpoint data, axes, item count, styling, and plot geometry, with configurable nonzero bend and bias for the curved mode
+- **AND** the plot SHALL remain interactive and the demo SHALL render continuously without waiting for input
+- **AND** controls SHALL allow switching modes, adjusting count, resetting measurements, and controlling vsync
+
+#### Scenario: Interpret performance measurements
+- **WHEN** the developer runs a workload after warmup
+- **THEN** the demo SHALL display the count of samples and rolling mean and 95th-percentile viewport CPU rendering and whole-frame times, and FPS derived from the mean whole-frame time
+- **AND** it SHALL show vsync state and rendered vertex and index counts and identify the timings as viewport-wide rather than isolated link or GPU timings
+- **AND** it SHALL discard 30 warmup frames and retain the latest 120 samples, resetting on workload, shape, vsync, selected-tab, or manual reset changes
+- **AND** it SHALL show the sample count but withhold timing statistics until 120 samples are available, and calculate the 95th percentile using the nearest-rank method
+- **AND** the zero-link workload SHALL provide an approximate viewport baseline without claiming to isolate curve cost

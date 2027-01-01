@@ -18,6 +18,15 @@
 - [x] 2.8 Extend the scatter demo with distinct p1-only, p2-only, and bidirectional links alongside the plain link; add an arrow at the quote end in the candle tab. Rebuild and rerun the focused tests and standalone demo.
 - [x] 2.9 Verify warning size defaults, atomic validation, visible size changes, fixed-size behavior under zoom, and clipping; show the larger warning in the demo and rebuild.
 
+## 3. Screen-space curves
+
+- [ ] 3.1 Add writable `bend_px` and `curve_bias` to the native item and public stubs, with straight and symmetric defaults, finite/range validation, and atomic property updates.
+- [ ] 3.2 Generate the normalized cubic control points from the independently projected endpoints each frame; retain the existing straight path for zero bend and coincident endpoints, clipping, fit exclusion, and missing-endpoint behavior.
+- [ ] 3.3 Orient curved arrowheads using the outward endpoint tangents while preserving the existing chord-length cap, straight-link behavior, and suppression rules.
+- [ ] 3.4 Add focused API and framebuffer tests for both bend signs, exact peak magnitude, symmetric and endpoint-biased shapes, bias endpoints and invalid values, zero bend, coincident endpoints and recovery, clipping of an entering curve, same-frame independent-axis motion, warning precedence, and tangent-aligned arrowheads including short links.
+- [ ] 3.5 Extend the standalone demo with interactive bend and bias controls, a curved candle-to-quote link, and a performance tab comparing deterministic straight and curved workloads at configurable link counts. Show rolling viewport CPU and whole-frame timings, FPS, vertex/index counts, and vsync state with warmup and measurement resets.
+- [ ] 3.6 Rebuild with the project workflow and run the focused tests. Exercise the demo controls, clipping, axis motion, warning recovery, and arrow tangents; verify the zero-link baseline and comparable straight/curved workloads, warmup/reset behavior, and vsync control in the performance tab.
+
 ## Downstream follow-up (not part of this change)
 
 In DearCyFi, connect an already-selected set of option, underlying, and

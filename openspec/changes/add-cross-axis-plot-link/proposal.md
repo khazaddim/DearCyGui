@@ -13,14 +13,16 @@ without changing their values or suggesting that they are simultaneous.
 
 - Add `DrawPlotLink`, a plot-only drawing item with a plot-coordinate point and
   an independent `(X axis, Y axis)` pair per endpoint.
-- Project both endpoints during native rendering and draw a single solid
-  segment on the clipped plot draw list. Omit the segment if either endpoint
-  is unavailable. An opt-in warning draws a small cross at the remaining
-  projectable endpoint; its display-space size is writable and defaults to 20
-  pixels. Neither the line nor the warning affects axis fitting.
+- Project both endpoints during native rendering and draw a solid straight or
+  curved link on the clipped plot draw list. Writable `bend_px` and
+  `curve_bias` control its screen-space bow and its bias toward either endpoint;
+  the default zero bend preserves the straight link. Omit the link if either
+  endpoint is unavailable. An opt-in warning draws a small cross at the
+  remaining projectable endpoint; its display-space size is writable and
+  defaults to 20 pixels. Neither the link nor the warning affects axis fitting.
 - Optionally draw open arrowheads at either or both endpoints, with a shared
-  display-space size. The arrowheads follow the same projections and clipping
-  as the segment and do not change the warning or fit behavior.
+  display-space size. Arrowheads follow the link's endpoint tangents, use the
+  same projections and clipping, and do not change warning or fit behavior.
 - Let applications update either stored point or axis pair as displayed data
   changes. Ordinary plot interaction does not require application callbacks or
   updates to those properties.
@@ -28,8 +30,11 @@ without changing their values or suggesting that they are simultaneous.
   (`plot_link_demo.py` in the fork root) to run against the rebuilt DearCyGui package.
   Give the scatter plot and the candle-and-quote plot their own full-window
   tabs to show that links don't depend on a specific series type, and illustrate
-  plain, p1-only, p2-only, and bidirectional links in the scatter plot.
-  Keep `DrawLine` and existing `DrawInPlot` behavior unchanged.
+  plain, p1-only, p2-only, and bidirectional links in the scatter plot, with
+  interactive bend and bias controls for a curved link. Add a performance tab
+  that compares straight and curved links at configurable counts using
+  viewport frame metrics. Keep `DrawLine` and existing `DrawInPlot` behavior
+  unchanged.
 
 ## Impact
 

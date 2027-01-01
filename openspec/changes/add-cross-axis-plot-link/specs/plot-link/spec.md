@@ -52,7 +52,7 @@ introducing additional record anchors.
 - **AND** changing the bias SHALL NOT move either endpoint
 
 #### Scenario: Change the side and magnitude of the bow
-- **WHEN** the caller sets a nonzero finite `bend_px` on a link with distinct projected endpoints
+- **WHEN** the caller sets a nonzero finite `bend_px` on a link with distinct projected endpoints, with adaptation disabled and no eligible outward references
 - **THEN** the mathematical curve SHALL join the same independently projected anchors and bow to the specified side by a maximum perpendicular displacement of `abs(bend_px)` ImGui draw-list pixel units before tessellation and rasterization
 - **AND** a positive bend SHALL use the normal `(-dy, dx)` to the directed chord from `p1` to `p2`, while a negative bend SHALL use the opposite side
 - **AND** reversing the sign SHALL mirror the bow across the projected chord without moving the anchors
@@ -73,6 +73,85 @@ introducing additional record anchors.
 - **WHEN** both endpoints project to the same pixel, regardless of the stored bend or bias
 - **THEN** the item SHALL use the existing coincident straight-line behavior and draw no arrowheads
 - **AND** the stored shape properties SHALL remain unchanged and apply again when the projections separate
+
+### Requirement: Optional distance-adaptive bend
+
+`DrawPlotLink` SHALL expose writable `bend_ratio`, default `None`, accepting
+only `None` or a finite nonnegative number. It SHALL calculate the effective
+bend magnitude in the native render frame from the projected endpoint distance.
+
+#### Scenario: Preserve the fixed bend by default
+- **WHEN** `bend_ratio` is `None`
+- **THEN** the effective magnitude SHALL be `abs(bend_px)` as before
+- **AND** changing the ratio SHALL NOT modify the stored `bend_px` or `curve_bias`
+
+#### Scenario: Limit the bend by screen distance
+- **WHEN** `bend_ratio` is nonnegative and both endpoints project to a distance `d` apart
+- **THEN** the mathematical curve's maximum perpendicular displacement SHALL be `min(abs(bend_px), bend_ratio * d)` display-space pixels before tessellation and rasterization
+- **AND** the limit SHALL be recalculated from same-frame projections after independent axis motion or plot resize
+- **AND** the ratio SHALL NOT be interpreted as a circular-arc radius
+
+#### Scenario: Draw without a bow
+- **WHEN** the ratio is zero, `bend_px` is zero, or the projected endpoints coincide
+- **THEN** the item SHALL use the existing straight-link behavior and preserve the stored manual bend and bias
+
+#### Scenario: Reject invalid ratios
+- **WHEN** the caller assigns a negative or non-finite ratio
+- **THEN** the assignment SHALL raise a configuration error without replacing the prior ratio
+
+### Requirement: Explicit outward-routing references
+
+`DrawPlotLink` SHALL expose writable `curve_references`, a pair of equally
+long ordered point and axis-pair sequences, defaulting to `((), ())`. Each
+reference SHALL use its supplied axes and SHALL NOT affect fit or hit testing.
+Updates SHALL replace the full paired value atomically.
+
+#### Scenario: Configure exact group anchors
+- **WHEN** a caller supplies point and axis sequences of equal length using supported X/Y axis pairs
+- **THEN** the item SHALL store the explicit data-space points and axes in their supplied order, including disabled axes and non-finite numeric points
+- **AND** its getter SHALL return a detached snapshot rather than mutable internal storage
+- **AND** `((), ())` SHALL disable outward routing
+
+#### Scenario: Reject malformed reference updates
+- **WHEN** the sequence lengths differ, a point is malformed or nonnumeric, or an axis pair is malformed, unsupported, or reversed
+- **THEN** the update SHALL raise a configuration error without changing either previous sequence
+
+#### Scenario: Project the group centroid
+- **WHEN** a link has nonzero effective bend and configured reference anchors
+- **THEN** it SHALL project each eligible anchor on its assigned axes in the current native frame and calculate their screen-space centroid
+- **AND** it SHALL skip anchors on disabled axes or with non-finite source or projected coordinates, without treating finite off-plot coordinates as missing
+- **AND** it SHALL NOT average raw coordinates across different axes or allocate a projected-reference array every frame
+
+### Requirement: Outward screen-space bend direction
+
+With eligible references and nonzero effective bend, `DrawPlotLink` SHALL choose
+the bow side away from the projected reference centroid, overriding the stored
+manual sign without modifying the stored bend or bias.
+
+#### Scenario: Bow away on opposite sides
+- **WHEN** the projected link midpoint is on either side of the projected group centroid
+- **THEN** the selected normal direction SHALL satisfy `dot(sign * N, midpoint - centroid) >= 0`
+- **AND** links on opposite sides SHALL bow away from the group in their current screen-space geometry
+
+#### Scenario: Break a center tie deterministically
+- **WHEN** the dot product is exactly zero and eligible references exist
+- **THEN** the item SHALL choose the perpendicular pointing right when possible, otherwise the perpendicular pointing up in screen coordinates
+
+#### Scenario: Fall back to the manual sign
+- **WHEN** the reference sequences are empty or no reference can be projected
+- **THEN** the item SHALL retain the existing sign of `bend_px` for that frame
+- **AND** a later eligible reference SHALL affect the bow direction in its first projectable frame
+
+#### Scenario: Independently toggle both modes
+- **WHEN** the caller enables or disables adaptation and outward routing in any combination
+- **THEN** the next frame SHALL use the corresponding adaptive magnitude and outward or manual direction
+- **AND** disabling both SHALL restore existing fixed signed-bend behavior without changing stored endpoints, `bend_px`, or `curve_bias`
+- **AND** arrowheads SHALL follow the effective curve's current endpoint tangents
+
+#### Scenario: Follow current transforms
+- **WHEN** independent Y or X axis navigation, zoom, or plot resize moves endpoints or references
+- **THEN** the link SHALL remain attached and select its magnitude and outward direction using projections from that same frame
+- **AND** references SHALL remain passive, excluded from fitting, and not become hit targets
 
 ### Requirement: Optional endpoint arrowheads
 
@@ -135,8 +214,8 @@ legend item, submit fit points, or change which axes other drawings use.
 
 ### Requirement: Unavailable endpoint handling
 
-DearCyGui SHALL omit the entire link path for a frame when any referenced axis
-is disabled, a supplied coordinate is non-finite, or either projection is
+DearCyGui SHALL omit the entire link path for a frame when any endpoint axis
+is disabled, an endpoint coordinate is non-finite, or either endpoint projection is
 non-finite. It SHALL NOT substitute an axis or reuse a previous pixel position.
 
 #### Scenario: Disable and re-enable a secondary axis
@@ -202,6 +281,8 @@ separate **Scatter**, **Candles and Quotes**, and **Performance** tabs.
 - **AND** a separate series visibility control SHALL demonstrate that the demo can intentionally hide the series and its link together without a warning
 - **AND** separate links SHALL visibly illustrate p1-only, p2-only, and bidirectional arrowheads alongside the plain link
 - **AND** bend and bias controls SHALL allow a developer to compare straight and curved links, exercise both bend signs and the full bias range, and observe tangent-aligned curved arrowheads
+- **AND** separate adaptive-bend and bow-away controls SHALL exercise all four combinations using synthetic references on different axes and links on opposite sides of their projected centroid
+- **AND** switching either control SHALL preserve the manual bend and bias
 
 #### Scenario: Exercise links between custom drawn glyphs
 - **WHEN** a developer selects the **Candles and Quotes** tab in the demo

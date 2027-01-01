@@ -20,6 +20,10 @@ without changing their values or suggesting that they are simultaneous.
   endpoint is unavailable. An opt-in warning draws a small cross at the
   remaining projectable endpoint; its display-space size is writable and
   defaults to 20 pixels. Neither the link nor the warning affects axis fitting.
+- Optionally cap the bend by projected endpoint distance using `bend_ratio`,
+  and independently choose its side away from the screen-space centroid of
+  explicitly supplied, independently axis-bound reference anchors. Both are off
+  by default; neither changes the stored manual bend or bias.
 - Optionally draw open arrowheads at either or both endpoints, with a shared
   display-space size. Arrowheads follow the link's endpoint tangents, use the
   same projections and clipping, and do not change warning or fit behavior.
@@ -31,10 +35,11 @@ without changing their values or suggesting that they are simultaneous.
   Give the scatter plot and the candle-and-quote plot their own full-window
   tabs to show that links don't depend on a specific series type, and illustrate
   plain, p1-only, p2-only, and bidirectional links in the scatter plot, with
-  interactive bend and bias controls for a curved link. Add a performance tab
-  that compares straight and curved links at configurable counts using
-  viewport frame metrics. Keep `DrawLine` and existing `DrawInPlot` behavior
-  unchanged.
+  interactive bend and bias controls for a curved link. Demonstrate adaptive
+  and outward modes independently, with group anchors on different axes. Add a
+  performance tab that compares straight and curved links at configurable
+  counts using viewport frame metrics. Keep `DrawLine` and existing
+  `DrawInPlot` behavior unchanged.
 
 ## Impact
 

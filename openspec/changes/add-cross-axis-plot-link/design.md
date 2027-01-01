@@ -34,8 +34,10 @@ with dcg.DrawInPlot(ctx, parent=plot, no_legend=True, ignore_fit=True):
         p2_axes=(dcg.Axis.X1, dcg.Axis.Y2),
         color=(180, 190, 210, 180),
         thickness_px=1.5,
-        bend_px=40.0,
+        bend_px=60.0,
+        bend_ratio=0.15,
         curve_bias=0.35,
+        curve_references=(reference_points, reference_axes),
         arrow_p2=True,
         arrow_size_px=10.0,
         warn_on_missing_endpoint=True,
@@ -49,8 +51,10 @@ with dcg.DrawInPlot(ctx, parent=plot, no_legend=True, ignore_fit=True):
 | `p1_axes`, `p2_axes` | Writable ordered pairs with `X1`/`X2`/`X3` first and `Y1`/`Y2`/`Y3` second, each defaulting to `(X1, Y1)`. Follow the existing axis conversion conventions for enum, name, or integer input and return an `Axis` pair. An endpoint never inherits the container's pair. |
 | `color` | Standard DearCyGui drawing color, default opaque white. |
 | `thickness_px` | Positive, finite width in ImGui draw-list pixel units, default `1.0`. Neither plot zoom nor the plot theme's line weight scales that width. Normal framebuffer scaling still applies. |
-| `bend_px` | Writable finite signed maximum perpendicular displacement from the screen-space chord, in ImGui draw-list pixel units; default `0.0` draws the existing straight segment. A positive or negative value selects a side of the directed chord from `p1` to `p2`. |
+| `bend_px` | Writable finite signed maximum perpendicular displacement from the screen-space chord, in ImGui draw-list pixel units; default `0.0` draws the existing straight segment. Its sign selects the side unless usable outward-routing references override it. |
+| `bend_ratio` | Writable `None` or finite nonnegative number, default `None`. When set, limit the bend magnitude to this ratio of projected endpoint distance; zero is straight. |
 | `curve_bias` | Writable finite number in the inclusive range `[0.0, 1.0]`, default `0.5`. The midpoint is symmetric; smaller or larger values pull the bow toward `p1` or `p2`, respectively. It is a shape control, not a requested position for the maximum. |
+| `curve_references` | Writable pair `(points, axes)` of ordered sequences of equal length, default `((), ())`. Each point is a data-space `(x, y)` and each corresponding axes entry is an independent `(X axis, Y axis)` pair. Empty sequences disable outward routing. |
 | `arrow_p1`, `arrow_p2` | Writable booleans, default `False`. Draw an open arrowhead pointing outward at `p1` or `p2`, respectively; both may be enabled together. |
 | `arrow_size_px` | Positive, finite display-space head length, default `10.0`; total head width is equal to its length. The head strokes use `thickness_px`. The size is independent of plot zoom and theme line weight. |
 | `warn_on_missing_endpoint` | Writable boolean, default `False`. When exactly one endpoint can be projected, draw a warning cross at that endpoint instead of the segment. |
@@ -99,6 +103,50 @@ endpoint is unavailable on a frame, submit no link path; the same item resumes
 drawing when the endpoints are again usable. A drawing item traversed in a
 non-plot drawing context emits nothing and must not call ImPlot.
 
+### Adaptive magnitude and outward direction
+
+Resolve the optional geometry only after both endpoints project in the current
+native drawing pass. Let `distance = length(B - A)`. Use the absolute value of
+`bend_px` when `bend_ratio is None`; otherwise use
+`min(abs(bend_px), bend_ratio * distance)`. Compute the bounded product without
+avoidable overflow. This is maximum perpendicular displacement, not a circular
+arc radius. Zero magnitude or coincident endpoints take the existing straight
+path and do not need reference projections. The application example uses
+`bend_px=60` and `bend_ratio=0.15`; these are not library defaults.
+
+For outward routing, the host supplies `curve_references=(points, axes)` as one
+writable property, usable in the constructor, `configure`, and assignment. This
+single atomic property accepts the two proposed ordered sequences together:
+separate property setters cannot replace differently sized lists atomically.
+Validate the outer pair, equal lengths, every point's numeric shape, and each
+axis pair's shape, orientation, and supported axis values before replacing any
+stored reference. Accept non-finite numeric coordinates as unavailable at draw
+time, just as for link endpoints. Valid but disabled axes are not setter errors.
+A failed update retains the complete prior pair. Store native coordinate/axis
+pairs; return a detached snapshot rather than a mutable view of the backing
+storage. Assignment to `((), ())` disables outward routing. Clearing or replacing
+references, and toggling `bend_ratio`, must not mutate `bend_px` or `curve_bias`.
+
+For every eligible reference, check that its assigned axes are enabled and its
+input coordinates and `PlotToPixels` result are finite. Off-plot finite pixels
+are eligible. Accumulate their screen-space centroid without allocating a
+projected-point array or averaging raw values across axes. Let `Q` be that
+centroid, `midpoint = (A + B) / 2`, and `n = (-d.y, d.x) / length(d)` as below.
+If at least one reference is eligible, choose the sign of the effective bend
+so `dot(sign * n, midpoint - Q) >= 0`, regardless of the stored manual sign.
+For an exactly zero dot product choose the perpendicular with positive screen X,
+if either has nonzero X; otherwise choose the one with negative screen Y (up).
+If no reference is eligible, retain the sign of `bend_px`. Use the chosen sign
+and adaptive magnitude for the existing normalized control points, extreme
+curve handling, clipping, and both endpoint arrow tangents. The sign of a zero
+magnitude is immaterial. Never alter original points, axes, bias, fit state, or
+other drawings; reference anchors are passive and have no hit targets.
+
+Both modes are independent. With `bend_ratio=None` and empty references, retain
+existing signed-bend/bias behavior; apply all projection, magnitude, direction,
+and shaping in the same frame as the endpoint transforms, with no Python
+reprojection callbacks or persisted projected coordinates.
+
 ### Screen-space curve geometry
 
 Let `A` and `B` be the independently projected endpoints in ImGui draw-list
@@ -107,27 +155,28 @@ left-to-right horizontal link, positive bend bows down in screen coordinates.
 The sign is relative to the directed chord, so reversing the endpoints reverses
 which physical side a given sign selects.
 
-For distinct endpoints and nonzero bend, draw a cubic Bézier from `A` to `B`.
-With `b = curve_bias`, define
+For distinct endpoints and nonzero effective bend, draw a cubic Bézier from `A`
+to `B`. With `b = curve_bias` and `effective_bend` resolved as above, define
 
 ```text
 g(t) = 3 * t * (1 - t) * ((1 - t) * (1 - b) + t * b)
 M = max(g(t), 0 <= t <= 1)
-C1 = A + d / 3     + n * bend_px * (1 - b) / M
-C2 = A + 2 * d / 3 + n * bend_px * b / M
+C1 = A + d / 3     + n * effective_bend * (1 - b) / M
+C2 = A + 2 * d / 3 + n * effective_bend * b / M
 ```
 
 Generate `C1` and `C2` internally each frame; they are not record anchors or
 public properties. `M` is positive throughout the allowed bias range and can
 be computed from the interior maximum of the cubic rather than sampled per
 frame. This normalization makes the maximum signed perpendicular displacement
-exactly `bend_px`. At `b=0.5` the bow is symmetric; smaller and larger values
+exactly `effective_bend`. At `b=0.5` the bow is symmetric; smaller and larger values
 pull it toward `A` and `B`, respectively. The value of `b` is not the fraction
 of the chord where the maximum occurs. Use the draw-list's curve tessellation
-and clipping, keeping the pixel-space bow independent of axis zoom and theme
-line weight. Projection may still move or rotate the chord each frame.
+and clipping. With adaptation disabled, the pixel-space bow is independent of
+axis zoom and theme line weight; with adaptation enabled its cap follows the
+current projected distance. Projection may move or rotate the chord each frame.
 
-For `bend_px=0`, use the existing straight-line path and arrow geometry,
+For zero effective bend, use the existing straight-line path and arrow geometry,
 regardless of bias. When the projected endpoints coincide, the chord has no
 normal: use that same straight-line path and draw no arrowheads, regardless of
 bend or bias. Do not alter the stored shape properties when either case occurs;
@@ -236,7 +285,16 @@ one link, allowing zero and both bend signs and the full bias range, including
 | Disable, then re-enable Y2 | With the series otherwise shown, the link becomes an amber cross at the Y1 marker and returns to a segment when Y2 is enabled again. |
 | Hide, then show the Y2 series with Y2 enabled | The demo explicitly hides and restores the link alongside the series, with no warning. This is demo code, not automatic series detection by the link. |
 | Use the arrowed links | The p1, p2, and bidirectional examples visibly point outward at their selected markers and keep their heads aligned during pan, zoom, and resize. |
-| Change bend and bias | Zero bend is straight; positive and negative values bow to opposite sides. Bias `0.5` is symmetric, and values on either side pull the bow toward the corresponding endpoint without detaching the anchors. Arrowheads on a curved link follow its endpoint tangents. |
+| Change bend and bias | Zero bend is straight; positive and negative values bow to opposite sides when outward routing is off. Bias `0.5` is symmetric, and values on either side pull the bow toward the corresponding endpoint without detaching the anchors. Arrowheads on a curved link follow its endpoint tangents. |
+| Toggle adaptive bend | With a 0.15 ratio and 60-pixel maximum, nearby endpoints bow less and distant ones cap at 60 pixels. Turning it off restores the stored fixed bend. |
+| Toggle bow away from group | Links on opposite sides bow away from their projected group centroid, including when members use different axes. Clearing references restores the manual sign; both toggles work independently. |
+
+Provide separate **Adaptive bend** and **Bow away from group** controls for
+links with exact synthetic group-member references on different axes. Show
+links on opposite sides of the group and preserve the manual bend and bias when
+switching either control. The host owns the toggles; the routing primitive
+uses the ratio and reference property, not inferred membership or GUI IDs.
+Keep the existing performance tab available to compare the additional modes.
 
 In the **Candles and Quotes** tab, draw a few synthetic OHLC candles on `(X1, Y1)` with
 `DrawLine` wicks and `DrawRect` bodies in one `DrawInPlot`. Draw individual

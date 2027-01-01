@@ -27,6 +27,15 @@
 - [x] 3.5 Extend the standalone demo with interactive bend and bias controls, a curved candle-to-quote link, and a performance tab comparing deterministic straight and curved workloads at configurable link counts. Show rolling viewport CPU and whole-frame timings, FPS, vertex/index counts, and vsync state with warmup and measurement resets.
 - [x] 3.6 Rebuild with the project workflow and run the focused tests. Exercise the demo controls, clipping, axis motion, warning recovery, and arrow tangents; verify the zero-link baseline and comparable straight/curved workloads, warmup/reset behavior, and vsync control in the performance tab.
 
+## 4. Adaptive and outward curves
+
+- [ ] 4.1 Add and expose writable `bend_ratio` (`None` by default), with finite nonnegative validation and atomic updates. Apply the screen-space distance cap each frame without changing the stored manual bend or bias.
+- [ ] 4.2 Add and expose atomic writable `curve_references=(points, axes)` for ordered, equal-length reference sequences, including constructor and `configure` support. Validate all points and axis pairs before replacement; accept disabled axes and non-finite numeric points for frame-time filtering.
+- [ ] 4.3 Project eligible references on their independently assigned axes in the current native draw pass and accumulate the screen-space centroid without per-frame projected-array allocation. Choose the outward sign with the specified right/up tie-break and manual-sign fallback; use the effective bend consistently for ordinary/extreme curve paths and arrow tangents, clipping and fit behavior.
+- [ ] 4.4 Add focused API and framebuffer tests for short/long/coincident endpoints, positive/negative bends, bias 0/0.5/1, ratio zero and `None`, malformed and atomic reference updates, links on opposite sides and center ties, empty/non-finite/disabled references, all four feature combinations and transitions, unchanged points, and fit exclusion. Exercise first-frame reference and endpoint shaping during independent Y-axis motion, X pan/zoom, and resize, with tangent-aligned arrows and clipping.
+- [ ] 4.5 Extend the standalone demo with independent adaptive and outward toggles, an example using 0.15 and a 60-pixel cap, mixed-axis group references, and links on opposite sides of the centroid. Preserve manual shape controls and the existing performance comparison.
+- [ ] 4.6 Rebuild with the project Cython workflow, run focused tests, and exercise the demo's toggle combinations, axis interactions, clipping, and warning behavior against the rebuilt extension.
+
 ## Downstream follow-up (not part of this change)
 
 In DearCyFi, connect an already-selected set of option, underlying, and

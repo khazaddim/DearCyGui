@@ -136,6 +136,10 @@ cdef class DrawPlotLink(drawingItem):
     cdef int32_t[2] _p2_axes
     cdef uint32_t _color
     cdef double _thickness_px
+    cdef double _bend_px
+    cdef double _curve_bias
+    cdef double _curve_weight1
+    cdef double _curve_weight2
     cdef double _arrow_size_px
     cdef double _warning_size_px
     cdef bint _arrow_p1

@@ -2502,9 +2502,104 @@ cdef void draw_link_arrowhead(imgui.ImDrawList* drawlist, imgui.ImVec2 tip,
     drawlist.AddLine(tip, corner2, <imgui.ImU32>color, thickness)
 
 
+cdef struct LinkCubic:
+    double x0
+    double y0
+    double x1
+    double y1
+    double x2
+    double y2
+    double x3
+    double y3
+    int depth
+
+
+cdef void draw_large_link_curve(imgui.ImDrawList* drawlist, imgui.ImVec2 p1,
+                                imgui.ImVec2 p2, double dx, double dy,
+                                double nx, double ny, double bend,
+                                double weight1, double weight2,
+                                uint32_t color, float thickness) noexcept nogil:
+    # Work in units of the largest input. This avoids overflow even when a
+    # finite bend would produce control points beyond the double range.
+    cdef double scale = fmax(1., fmax(fabs(bend), fmax(fabs(p1.x),
+                        fmax(fabs(p1.y), fmax(fabs(p2.x), fabs(p2.y))))))
+    cdef double limit = 1.e8 / scale
+    cdef double margin = <double>thickness / scale
+    cdef imgui.ImVec2 clip_min = drawlist.GetClipRectMin()
+    cdef imgui.ImVec2 clip_max = drawlist.GetClipRectMax()
+    cdef double left = <double>clip_min.x / scale - margin
+    cdef double right = <double>clip_max.x / scale + margin
+    cdef double top = <double>clip_min.y / scale - margin
+    cdef double bottom = <double>clip_max.y / scale + margin
+    cdef LinkCubic[1100] stack
+    cdef LinkCubic c, first, second
+    cdef int size = 1
+    cdef double x01, y01, x12, y12, x23, y23, x012, y012, x123, y123, xm, ym
+    cdef imgui.ImVec2 a, b, d, e
+    stack[0].x0 = <double>p1.x / scale
+    stack[0].y0 = <double>p1.y / scale
+    stack[0].x3 = <double>p2.x / scale
+    stack[0].y3 = <double>p2.y / scale
+    stack[0].x1 = stack[0].x0 + dx / scale / 3. + nx * (bend / scale) * weight1
+    stack[0].y1 = stack[0].y0 + dy / scale / 3. + ny * (bend / scale) * weight1
+    stack[0].x2 = stack[0].x0 + 2. * (dx / scale) / 3. + nx * (bend / scale) * weight2
+    stack[0].y2 = stack[0].y0 + 2. * (dy / scale) / 3. + ny * (bend / scale) * weight2
+    stack[0].depth = 0
+    while size:
+        size -= 1
+        c = stack[size]
+        # The Bézier lies inside its control polygon's bounding box.
+        if fmax(fmax(c.x0, c.x1), fmax(c.x2, c.x3)) < left or \
+           fmin(fmin(c.x0, c.x1), fmin(c.x2, c.x3)) > right or \
+           fmax(fmax(c.y0, c.y1), fmax(c.y2, c.y3)) < top or \
+           fmin(fmin(c.y0, c.y1), fmin(c.y2, c.y3)) > bottom:
+            continue
+        if fmax(fmax(fabs(c.x0), fabs(c.x1)), fmax(fabs(c.x2), fabs(c.x3))) <= limit and \
+           fmax(fmax(fabs(c.y0), fabs(c.y1)), fmax(fabs(c.y2), fabs(c.y3))) <= limit:
+            a = imgui.ImVec2(<float>(c.x0 * scale), <float>(c.y0 * scale))
+            b = imgui.ImVec2(<float>(c.x1 * scale), <float>(c.y1 * scale))
+            d = imgui.ImVec2(<float>(c.x2 * scale), <float>(c.y2 * scale))
+            e = imgui.ImVec2(<float>(c.x3 * scale), <float>(c.y3 * scale))
+            drawlist.AddBezierCubic(a, b, d, e, <imgui.ImU32>color, thickness, 0)
+            continue
+        # More than 1090 bisections exhaust double's exponent range, so no
+        # further representable subdivision can improve the geometry.
+        if c.depth >= 1090:
+            continue
+        x01 = (c.x0 + c.x1) * 0.5
+        y01 = (c.y0 + c.y1) * 0.5
+        x12 = (c.x1 + c.x2) * 0.5
+        y12 = (c.y1 + c.y2) * 0.5
+        x23 = (c.x2 + c.x3) * 0.5
+        y23 = (c.y2 + c.y3) * 0.5
+        x012 = (x01 + x12) * 0.5
+        y012 = (y01 + y12) * 0.5
+        x123 = (x12 + x23) * 0.5
+        y123 = (y12 + y23) * 0.5
+        xm = (x012 + x123) * 0.5
+        ym = (y012 + y123) * 0.5
+        first.x0 = c.x0; first.y0 = c.y0
+        first.x1 = x01; first.y1 = y01
+        first.x2 = x012; first.y2 = y012
+        first.x3 = xm; first.y3 = ym
+        first.depth = c.depth + 1
+        second.x0 = xm; second.y0 = ym
+        second.x1 = x123; second.y1 = y123
+        second.x2 = x23; second.y2 = y23
+        second.x3 = c.x3; second.y3 = c.y3
+        second.depth = first.depth
+        stack[size] = second
+        stack[size + 1] = first
+        size += 2
+
+
 cdef class DrawPlotLink(drawingItem):
     """
-    Draws a solid segment between two independently axis-bound plot coordinates.
+    Draws a straight or curved link between independently axis-bound plot coordinates.
+
+    Bend is the signed maximum screen-space displacement from the directed chord;
+    bias controls the shape without moving either endpoint. Arrowheads point outward
+    along the path's endpoint tangents. Sizes are in draw-list pixels.
 
     Only active DrawInPlot drawing children render. The link never contributes to
     fitting; missing endpoints suppress the segment unless the optional warning
@@ -2515,6 +2610,9 @@ cdef class DrawPlotLink(drawingItem):
         self._p2_axes = [implot.ImAxis_X1, implot.ImAxis_Y1]
         self._color = 4294967295
         self._thickness_px = 1.
+        self._curve_bias = 0.5
+        self._curve_weight1 = 4. / 3.
+        self._curve_weight2 = 4. / 3.
         self._arrow_size_px = 10.
         self._warning_size_px = 20.
 
@@ -2595,6 +2693,44 @@ cdef class DrawPlotLink(drawingItem):
         self._thickness_px = value
 
     @property
+    def bend_px(self):
+        """Finite signed maximum perpendicular bow in display pixels; defaults to zero."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return self._bend_px
+    @bend_px.setter
+    def bend_px(self, double value):
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        if not isfinite(value):
+            raise ValueError("Plot link bend must be finite")
+        self._bend_px = value
+
+    @property
+    def curve_bias(self):
+        """Curve shape in [0, 1]; 0.5 is symmetric, smaller values favor p1."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return self._curve_bias
+    @curve_bias.setter
+    def curve_bias(self, double value):
+        cdef unique_lock[DCGMutex] m
+        cdef double b, a, c, t, maximum
+        lock_gil_friendly(m, self.mutex)
+        if not isfinite(value) or value < 0. or value > 1.:
+            raise ValueError("Plot link curve bias must be finite and between 0 and 1")
+        # Reflect the upper half to avoid cancellation at bias=1. The root is
+        # the interior maximum of 3*t*(1-t)*((1-t)*(1-b)+t*b).
+        b = fmin(value, 1. - value)
+        a = 1. - b
+        c = 2. * b - 1.
+        t = a / (a - c + sqrt((a - c) * (a - c) + 3. * c * a))
+        maximum = 3. * t * (1. - t) * (a + c * t)
+        self._curve_weight1 = (1. - value) / maximum
+        self._curve_weight2 = value / maximum
+        self._curve_bias = value
+
+    @property
     def arrow_p1(self):
         """Draw an open arrowhead pointing outward at p1; defaults to False."""
         cdef unique_lock[DCGMutex] m
@@ -2666,11 +2802,13 @@ cdef class DrawPlotLink(drawingItem):
 
         cdef bint p1_available = False
         cdef bint p2_available = False
-        cdef imgui.ImVec2 p1, p2, start, end
+        cdef imgui.ImVec2 p1, p2, start, end, control1, control2
         cdef imgui.ImDrawList* list_ptr = <imgui.ImDrawList*>drawlist
         cdef float thickness = <float>fmin(self._thickness_px, <double>FLT_MAX)
-        cdef double dx, dy, length, head_length
+        cdef double dx, dy, length, head_length, ux, uy, tangent_length
+        cdef double nx, ny, bend, c1x, c1y, c2x, c2y, tangent_scale
         cdef double warning_half, x_min, x_max, y_min, y_max
+        cdef bint curved, large_curve
         if self.context.viewport.enabled_axes[self._p1_axes[0]] and \
            self.context.viewport.enabled_axes[self._p1_axes[1]] and \
            isfinite(self._p1[0]) and isfinite(self._p1[1]):
@@ -2685,20 +2823,76 @@ cdef class DrawPlotLink(drawingItem):
             p2_available = isfinite(p2.x) and isfinite(p2.y)
 
         if p1_available and p2_available:
-            list_ptr.AddLine(p1, p2, <imgui.ImU32>self._color, thickness)
-            if self._arrow_p1 or self._arrow_p2:
-                dx = <double>p2.x - <double>p1.x
-                dy = <double>p2.y - <double>p1.y
+            dx = <double>p2.x - <double>p1.x
+            dy = <double>p2.y - <double>p1.y
+            curved = self._bend_px != 0. and (dx != 0. or dy != 0.)
+            if curved or self._arrow_p1 or self._arrow_p2:
                 length = sqrt(dx * dx + dy * dy)
-                if length > 0.:
-                    head_length = fmin(self._arrow_size_px, <double>FLT_MAX)
-                    head_length = fmin(head_length, length if not (self._arrow_p1 and self._arrow_p2) else length * 0.5)
-                    dx /= length
-                    dy /= length
-                    if self._arrow_p1:
-                        draw_link_arrowhead(list_ptr, p1, dx, dy, head_length, self._color, thickness)
-                    if self._arrow_p2:
-                        draw_link_arrowhead(list_ptr, p2, -dx, -dy, head_length, self._color, thickness)
+            if curved:
+                nx = -dy / length
+                ny = dx / length
+                # ImGui's adaptive tessellator squares float cross products.
+                # Large curves are subdivided in scaled double precision and
+                # culled against the clip rectangle before native submission.
+                bend = fmin(fmax(self._bend_px, -<double>FLT_MAX), <double>FLT_MAX)
+                c1x = <double>p1.x + dx / 3. + nx * bend * self._curve_weight1
+                c1y = <double>p1.y + dy / 3. + ny * bend * self._curve_weight1
+                c2x = <double>p1.x + 2. * dx / 3. + nx * bend * self._curve_weight2
+                c2y = <double>p1.y + 2. * dy / 3. + ny * bend * self._curve_weight2
+                large_curve = fabs(self._bend_px) > <double>FLT_MAX or \
+                   fabs(p1.x) > 1.e8 or fabs(p1.y) > 1.e8 or \
+                   fabs(p2.x) > 1.e8 or fabs(p2.y) > 1.e8 or \
+                   fabs(c1x) > 1.e8 or fabs(c1y) > 1.e8 or \
+                   fabs(c2x) > 1.e8 or fabs(c2y) > 1.e8
+                if large_curve:
+                    draw_large_link_curve(list_ptr, p1, p2, dx, dy, nx, ny,
+                                          self._bend_px, self._curve_weight1,
+                                          self._curve_weight2, self._color, thickness)
+                else:
+                    control1 = imgui.ImVec2(<float>c1x, <float>c1y)
+                    control2 = imgui.ImVec2(<float>c2x, <float>c2y)
+                    list_ptr.AddBezierCubic(p1, control1, control2, p2, <imgui.ImU32>self._color, thickness, 0)
+            else:
+                list_ptr.AddLine(p1, p2, <imgui.ImU32>self._color, thickness)
+            if (self._arrow_p1 or self._arrow_p2) and length > 0.:
+                head_length = fmin(self._arrow_size_px, <double>FLT_MAX)
+                head_length = fmin(head_length, length if not (self._arrow_p1 and self._arrow_p2) else length * 0.5)
+                if self._arrow_p1:
+                    if curved and large_curve and self._curve_weight1 != 0.:
+                        tangent_scale = fmax(length, fabs(self._bend_px))
+                        ux = dx / tangent_scale / 3. + nx * (self._bend_px / tangent_scale) * self._curve_weight1
+                        uy = dy / tangent_scale / 3. + ny * (self._bend_px / tangent_scale) * self._curve_weight1
+                        tangent_scale = fmax(fabs(ux), fabs(uy))
+                        if tangent_scale != 0.:
+                            ux /= tangent_scale
+                            uy /= tangent_scale
+                    else:
+                        ux = c1x - <double>p1.x if curved and not large_curve else dx
+                        uy = c1y - <double>p1.y if curved and not large_curve else dy
+                    tangent_length = sqrt(ux * ux + uy * uy) if curved else length
+                    if tangent_length == 0.:
+                        ux = dx
+                        uy = dy
+                        tangent_length = length
+                    draw_link_arrowhead(list_ptr, p1, ux / tangent_length, uy / tangent_length, head_length, self._color, thickness)
+                if self._arrow_p2:
+                    if curved and large_curve and self._curve_weight2 != 0.:
+                        tangent_scale = fmax(length, fabs(self._bend_px))
+                        ux = -dx / tangent_scale / 3. + nx * (self._bend_px / tangent_scale) * self._curve_weight2
+                        uy = -dy / tangent_scale / 3. + ny * (self._bend_px / tangent_scale) * self._curve_weight2
+                        tangent_scale = fmax(fabs(ux), fabs(uy))
+                        if tangent_scale != 0.:
+                            ux /= tangent_scale
+                            uy /= tangent_scale
+                    else:
+                        ux = c2x - <double>p2.x if curved and not large_curve else -dx
+                        uy = c2y - <double>p2.y if curved and not large_curve else -dy
+                    tangent_length = sqrt(ux * ux + uy * uy) if curved else length
+                    if tangent_length == 0.:
+                        ux = -dx
+                        uy = -dy
+                        tangent_length = length
+                    draw_link_arrowhead(list_ptr, p2, ux / tangent_length, uy / tangent_length, head_length, self._color, thickness)
         elif self._warn_on_missing_endpoint and (p1_available or p2_available):
             if p2_available:
                 p1 = p2

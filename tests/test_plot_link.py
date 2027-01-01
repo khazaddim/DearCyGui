@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import time
+from types import SimpleNamespace
 
 import dearcygui as dcg
 import numpy as np
@@ -140,6 +141,7 @@ def test_api_atomic_updates_and_axis_conversion():
     assert item.thickness_px == 1 and item.warn_on_missing_endpoint is False
     assert item.warning_size_px == 20
     assert item.arrow_p1 is False and item.arrow_p2 is False and item.arrow_size_px == 10
+    assert item.bend_px == 0 and item.curve_bias == 0.5
     item.configure(p1=(1, 2), p2=dcg.Coord(3, 4), p1_axes=("x3", 5),
                    p2_axes=(1, "y2"), color=(15, 20, 25, 30),
                    thickness_px=2.5, warn_on_missing_endpoint=True, warning_size_px=28,
@@ -170,6 +172,180 @@ def test_api_atomic_updates_and_axis_conversion():
     item.p1 = (float("nan"), 2)
     assert np.isnan(item.p1.x)
     assert item.p1.y == 2
+
+
+def test_curve_property_validation_is_atomic():
+    item = dcg.DrawPlotLink(dcg.Context(), attach=False, bend_px=-42, curve_bias=0.25)
+    for prop, values in (("bend_px", (float("nan"), float("inf"), -float("inf"))),
+                         ("curve_bias", (float("nan"), float("inf"), -float("inf"),
+                                         -0.01, 1.01))):
+        previous = getattr(item, prop)
+        for value in values:
+            with pytest.raises((TypeError, ValueError)):
+                setattr(item, prop, value)
+            assert getattr(item, prop) == previous
+    for value in (0.0, 0.5, 1.0):
+        item.curve_bias = value
+        assert item.curve_bias == value
+    item.bend_px = 42
+    assert item.bend_px == 42
+
+
+def curve_geometry(a, b, bend, bias):
+    chord = b - a
+    normal = np.array([-chord[1], chord[0]]) / np.linalg.norm(chord)
+    t = np.linspace(0, 1, 10001)
+    g = 3 * t * (1 - t) * ((1 - t) * (1 - bias) + t * bias)
+    scale = bend / np.max(g)
+    c1 = a + chord / 3 + normal * scale * (1 - bias)
+    c2 = a + 2 * chord / 3 + normal * scale * bias
+    return normal, c1, c2
+
+
+def assert_curve_geometry(frame, a, b, bend, bias):
+    normal, c1, c2 = curve_geometry(a, b, bend, bias)
+    y, x = np.where(pixels(frame, MAGENTA))
+    assert len(x) > 10
+    points = np.column_stack((x, y))
+    chord = b - a
+    along = (points - a) @ chord / (chord @ chord)
+    displacement = (points - a) @ normal
+    middle = (along > 0.05) & (along < 0.95)
+    assert np.max(displacement[middle] * np.sign(bend)) == pytest.approx(abs(bend), abs=4)
+    assert np.min(displacement[middle] * np.sign(bend)) > -3
+    for t in (0.2, 0.35, 0.5, 0.65, 0.8):
+        expected = ((1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * c1 +
+                    3 * (1 - t) * t ** 2 * c2 + t ** 3 * b)
+        assert np.min(np.linalg.norm(points - expected, axis=1)) <= 4
+    return c1, c2
+
+
+@pytest.mark.parametrize("bias", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("bend", [-45.0, 45.0])
+def test_curve_bend_bias_and_current_axis_transform(ctx, bend, bias):
+    target = plot(ctx)
+    markers(ctx, target)
+    item = link(ctx, overlay(ctx, target), bend_px=bend, curve_bias=bias)
+    render(ctx, 5)
+    frame = image(ctx)
+    assert_link_ends(frame)
+    a, b = center(frame, CYAN), center(frame, ORANGE)
+    assert_curve_geometry(frame, a, b, bend, bias)
+
+    target.Y2.min, target.Y2.max = 125, 225
+    render(ctx, 1)
+    moved = image(ctx)
+    assert_link_ends(moved)
+    moved_a, moved_b = center(moved, CYAN), center(moved, ORANGE)
+    assert np.linalg.norm(moved_a - a) <= 2
+    assert abs(moved_b[1] - b[1]) > 25
+    assert_curve_geometry(moved, moved_a, moved_b, bend, bias)
+
+    item.bend_px = 0
+    render(ctx)
+    straight = pixels(image(ctx), MAGENTA)
+    item.curve_bias = 1 - bias
+    render(ctx)
+    assert np.array_equal(pixels(image(ctx), MAGENTA), straight)
+
+
+def test_curved_arrow_tangents_and_coincident_recovery(ctx):
+    target = plot(ctx)
+    markers(ctx, target)
+    item = link(ctx, overlay(ctx, target), bend_px=55, curve_bias=0.2,
+                arrow_size_px=18)
+    render(ctx, 5)
+    plain = image(ctx)
+    a, b = center(plain, CYAN), center(plain, ORANGE)
+    c1, c2 = curve_geometry(a, b, item.bend_px, item.curve_bias)[1:]
+    item.arrow_p1 = item.arrow_p2 = True
+    render(ctx)
+    frame = image(ctx)
+    assert extra_near(frame, plain, a, 25) > 8
+    assert extra_near(frame, plain, b, 25) > 8
+    assert_arrow_corners(frame, a, c1, size=18)
+    assert_arrow_corners(frame, b, c2, size=18)
+
+    target.Y2.min, target.Y2.max = 125, 225
+    render(ctx, 1)
+    frame = image(ctx)
+    a, b = center(frame, CYAN), center(frame, ORANGE)
+    c1, c2 = curve_geometry(a, b, item.bend_px, item.curve_bias)[1:]
+    assert_arrow_corners(frame, a, c1, size=18)
+    assert_arrow_corners(frame, b, c2, size=18)
+
+    item.p2_axes = (dcg.Axis.X1, dcg.Axis.Y1)
+    item.p2 = item.p1
+    render(ctx)
+    coincident = pixels(image(ctx), MAGENTA)
+    item.arrow_p1 = item.arrow_p2 = False
+    item.bend_px = 0
+    render(ctx)
+    assert np.array_equal(pixels(image(ctx), MAGENTA), coincident)
+    item.bend_px = 55
+    item.p2, item.p2_axes = (7, 150), (dcg.Axis.X1, dcg.Axis.Y2)
+    render(ctx)
+    recovered = image(ctx)
+    assert item.curve_bias == pytest.approx(0.2)
+    assert_link_ends(recovered)
+    assert_curve_geometry(recovered, center(recovered, CYAN), center(recovered, ORANGE),
+                          55, 0.2)
+
+
+def test_short_curved_arrowheads_are_capped_by_chord(ctx):
+    target = plot(ctx)
+    item = dcg.DrawPlotLink(ctx, parent=overlay(ctx, target), p1=(4, 5), p2=(4.2, 5),
+                            color=MAGENTA, thickness_px=2, bend_px=25, curve_bias=0.5,
+                            arrow_size_px=30)
+    render(ctx, 5)
+    plain = image(ctx)
+    item.arrow_p1 = item.arrow_p2 = True
+    render(ctx)
+    headed = image(ctx)
+    y, x = np.where(pixels(headed, MAGENTA) & ~pixels(plain, MAGENTA))
+    assert len(x) > 0
+    assert max(x) - min(x) <= 18 and max(y) - min(y) <= 18
+    item.p2 = item.p1
+    render(ctx)
+    coincident = pixels(image(ctx), MAGENTA)
+    item.arrow_p1 = item.arrow_p2 = False
+    render(ctx)
+    assert np.array_equal(pixels(image(ctx), MAGENTA), coincident)
+    assert item.bend_px == 25 and item.curve_bias == 0.5
+    item.p2 = (4.2, 5)
+    render(ctx)
+    assert np.array_equal(pixels(image(ctx), MAGENTA), pixels(plain, MAGENTA))
+
+
+def test_curve_clips_entering_path_and_warning_takes_precedence(ctx):
+    target = plot(ctx)
+    item = dcg.DrawPlotLink(ctx, parent=overlay(ctx, target), p1=(2, 11), p2=(8, 11),
+                            color=MAGENTA, thickness_px=2, bend_px=100,
+                            warn_on_missing_endpoint=True, arrow_p1=True, arrow_p2=True)
+    render(ctx, 5)
+    frame = image(ctx)
+    assert count(frame, MAGENTA) > 10
+    assert warning_count(frame) == 0
+    y, x = np.where(pixels(frame, MAGENTA))
+    pos, size = target.state.content_pos, target.state.content_region_avail
+    assert np.all(x >= pos.x - 1) and np.all(x <= pos.x + size.x + 1)
+    assert np.all(y >= pos.y - 1) and np.all(y <= pos.y + size.y + 1)
+    item.bend_px = 0
+    render(ctx)
+    assert count(image(ctx), MAGENTA) == 0
+
+    item.bend_px = 100
+    item.p1, item.p2 = (2, 3), (float("nan"), 11)
+    render(ctx)
+    warning = image(ctx)
+    assert warning_count(warning) > 0 and count(warning, MAGENTA) == 0
+    item.arrow_p1 = item.arrow_p2 = False
+    render(ctx)
+    assert np.array_equal(warning_mask(image(ctx)), warning_mask(warning))
+    assert count(image(ctx), MAGENTA) == 0
+    item.p2 = (8, 3)
+    render(ctx)
+    assert count(image(ctx), MAGENTA) > 10 and warning_count(image(ctx)) == 0
 
 
 def test_arrowheads_select_endpoints_and_follow_current_transforms(ctx):
@@ -557,6 +733,83 @@ def test_outside_plot_and_ordinary_lines_before_and_after_link(ctx):
     assert before.parent is primary and after.parent is primary and ordinary.parent is outside
 
 
+def test_performance_demo_workload_and_measurement_controls(ctx):
+    path = Path(__file__).resolve().parent.parent / "plot_link_demo.py"
+    spec = importlib.util.spec_from_file_location("plot_link_performance_demo", path)
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+    window, scatter_tab, candles_tab, *_ = demo.build_demo(ctx)
+    performance = window.user_data
+    render(ctx, 5)
+    scatter_tab.value = candles_tab.value = False
+    performance.tab.value = True
+    render(ctx)
+    metrics = SimpleNamespace(delta_rendering=0.001, delta_whole_frame=0.002,
+                              rendered_vertices=123, rendered_indices=456)
+    performance.after_frame(metrics)
+    assert performance.count.max_value >= 2000
+    assert len(performance.links) == 0
+
+    performance.count.value = 4
+    performance.after_frame(metrics)
+    assert len(performance.links) == 4
+    links = tuple(performance.links)
+    endpoints = [(tuple(item.p1), tuple(item.p2), item.p1_axes, item.p2_axes)
+                 for item in links]
+    assert all(item.bend_px == 0 for item in links)
+    performance.mode.value = "Curved"
+    performance.after_frame(metrics)
+    assert tuple(performance.links) == links
+    assert [(tuple(item.p1), tuple(item.p2), item.p1_axes, item.p2_axes)
+            for item in links] == endpoints
+    assert all(item.bend_px == pytest.approx(performance.bend.value) for item in links)
+    performance.bend.value, performance.bias.value = 60, 0.25
+    performance.after_frame(metrics)
+    assert all(item.bend_px == 60 and item.curve_bias == 0.25 for item in links)
+
+    for _ in range(demo.WARMUP_FRAMES):
+        performance.after_frame(metrics)
+    assert performance.warmup == demo.WARMUP_FRAMES and not performance.samples
+    for i in range(1, demo.SAMPLE_FRAMES + 1):
+        metrics.delta_rendering = i / 1000
+        metrics.delta_whole_frame = i / 500
+        performance.after_frame(metrics)
+        if i == demo.SAMPLE_FRAMES - 1:
+            assert "waiting" in performance.timings.value.lower()
+    assert len(performance.samples) == 120
+    assert "60.500/114.000 ms" in performance.timings.value
+    assert "121.000/228.000 ms" in performance.timings.value
+    assert "8.3 FPS" in performance.timings.value
+    assert "123" in performance.geometry.value and "456" in performance.geometry.value
+    metrics.delta_rendering, metrics.delta_whole_frame = 0.121, 0.242
+    performance.after_frame(metrics)
+    assert len(performance.samples) == 120
+    assert performance.samples[0] == pytest.approx((0.002, 0.004))
+
+    performance.request_reset(None, None, None)
+    performance.after_frame(metrics)
+    assert performance.warmup == 0 and not performance.samples
+    assert "waiting" in performance.timings.value.lower()
+    for control, value in ((performance.mode, "Straight"), (performance.count, 2),
+                           (performance.bend, 80), (performance.bias, 0.75),
+                           (performance.vsync, not performance.vsync.value)):
+        for _ in range(demo.WARMUP_FRAMES + 1):
+            performance.after_frame(metrics)
+        assert len(performance.samples) == 1
+        control.value = value
+        performance.after_frame(metrics)
+        assert performance.warmup == 0 and not performance.samples
+    assert len(performance.links) == 2
+    assert tuple(performance.links) == links[:2]
+    assert all(item.bend_px == 0 and item.curve_bias == 0.75 for item in performance.links)
+    for _ in range(demo.WARMUP_FRAMES + 1):
+        performance.after_frame(metrics)
+    performance.tab.value = False
+    scatter_tab.value = True
+    performance.after_frame(metrics)
+    assert performance.warmup == 0 and not performance.samples
+
+
 def test_standalone_demo_tabs_fill_and_controls(ctx):
     path = Path(__file__).resolve().parent.parent / "plot_link_demo.py"
     spec = importlib.util.spec_from_file_location("plot_link_demo", path)
@@ -566,7 +819,7 @@ def test_standalone_demo_tabs_fill_and_controls(ctx):
     render(ctx, 5)
     assert scatter.state.visible and not candles.state.visible
     assert scatter.state.rect_size.x > 850
-    assert scatter.state.rect_size.y > 550
+    assert scatter.state.pos_to_viewport.y + scatter.state.rect_size.y >= ctx.viewport.height - 15
     assert link.warn_on_missing_endpoint and candle_link.warn_on_missing_endpoint
     assert link.warning_size_px == candle_link.warning_size_px == demo.WARNING_SIZE_PX
     assert not link.arrow_p1 and not link.arrow_p2

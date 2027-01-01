@@ -17652,12 +17652,35 @@ class DrawLine(drawingItem):
 
 
 class DrawPlotLink(drawingItem):
-    """A solid segment between two independently axis-bound plot coordinates."""
+    """A straight or curved link between independently axis-bound plot coordinates.
 
-    def __init__(self, context: Context, *, arrow_p1: bool = False, arrow_p2: bool = False, arrow_size_px: float = 10.0, attach: Any = ..., before: 'drawingItem' | None = None, children: list[Never] = [], color: Color = [1.0, 1.0, 1.0, 1.0], next_sibling: 'drawingItem' | None = None, p1: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p1_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), p2: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p2_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), parent: 'DrawInWindow' | 'DrawInPlot' | 'ViewportDrawList' | 'drawingItem' | None = None, previous_sibling: 'drawingItem' | None = None, show: bool = True, thickness_px: float = 1.0, user_data: Any = ..., warn_on_missing_endpoint: bool = False, warning_size_px: float = 20.0):
+    Bend is the signed maximum screen-space displacement from the directed chord.
+    Bias changes the shape without moving the anchors; arrowheads follow the
+    outward endpoint tangents. The link never affects plot fitting.
+    """
+
+    def __init__(self, context: Context, *, arrow_p1: bool = False, arrow_p2: bool = False, arrow_size_px: float = 10.0, attach: Any = ..., before: 'drawingItem' | None = None, bend_px: float = 0.0, children: list[Never] = [], color: Color = [1.0, 1.0, 1.0, 1.0], curve_bias: float = 0.5, next_sibling: 'drawingItem' | None = None, p1: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p1_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), p2: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p2_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), parent: 'DrawInWindow' | 'DrawInPlot' | 'ViewportDrawList' | 'drawingItem' | None = None, previous_sibling: 'drawingItem' | None = None, show: bool = True, thickness_px: float = 1.0, user_data: Any = ..., warn_on_missing_endpoint: bool = False, warning_size_px: float = 20.0):
         ...
 
-    def configure(self, *, arrow_p1: bool = False, arrow_p2: bool = False, arrow_size_px: float = 10.0, children: list[Never] = [], color: Color = [1.0, 1.0, 1.0, 1.0], next_sibling: 'drawingItem' | None = None, p1: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p1_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), p2: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p2_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), parent: 'DrawInWindow' | 'DrawInPlot' | 'ViewportDrawList' | 'drawingItem' | None = None, previous_sibling: 'drawingItem' | None = None, show: bool = True, thickness_px: float = 1.0, user_data: Any = ..., warn_on_missing_endpoint: bool = False, warning_size_px: float = 20.0) -> None:
+    def configure(self, *, arrow_p1: bool = False, arrow_p2: bool = False, arrow_size_px: float = 10.0, bend_px: float = 0.0, children: list[Never] = [], color: Color = [1.0, 1.0, 1.0, 1.0], curve_bias: float = 0.5, next_sibling: 'drawingItem' | None = None, p1: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p1_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), p2: Sequence[float] | tuple[float, float] | 'Coord' = (0.0, 0.0), p2_axes: tuple[Axis | str | int, Axis | str | int] = (Axis.X1, Axis.Y1), parent: 'DrawInWindow' | 'DrawInPlot' | 'ViewportDrawList' | 'drawingItem' | None = None, previous_sibling: 'drawingItem' | None = None, show: bool = True, thickness_px: float = 1.0, user_data: Any = ..., warn_on_missing_endpoint: bool = False, warning_size_px: float = 20.0) -> None:
+        ...
+
+    @property
+    def bend_px(self) -> float:
+        """Finite signed maximum perpendicular bow in display pixels; defaults to zero."""
+        ...
+
+    @bend_px.setter
+    def bend_px(self, value: float) -> None:
+        ...
+
+    @property
+    def curve_bias(self) -> float:
+        """Curve shape in [0, 1]; 0.5 is symmetric, smaller values favor p1."""
+        ...
+
+    @curve_bias.setter
+    def curve_bias(self, value: float) -> None:
         ...
 
     @property

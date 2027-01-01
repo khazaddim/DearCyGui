@@ -33,6 +33,10 @@ CANDLES = [
     (4, 11, 13, 8, 9),
 ]
 QUOTES = [(1.3, 1030), (2.7, 1110), (3.8, 1080), (4.7, 1150)]
+GROUP_REFERENCES = (
+    ((2, 10), (4, 1100)),
+    ((dcg.Axis.X1, dcg.Axis.Y1), (dcg.Axis.X1, dcg.Axis.Y2)),
+)
 
 
 def set_axes(plot):
@@ -70,7 +74,7 @@ class PerformanceComparison:
         self.sample_frames = 0
         self.selected_tab = None
         self.reset_requested = False
-        self.settings = (0, "Straight", 40.0, 0.5, ctx.viewport.vsync)
+        self.settings = (0, "Straight", 40.0, 0.5, ctx.viewport.vsync, False, False)
         with dcg.Tab(ctx, label="Performance") as self.tab:
             dcg.Text(ctx, value="Viewport timings include demo overhead, not isolated link or GPU time. "
                      "Keep settings fixed; disable vsync.")
@@ -92,6 +96,8 @@ class PerformanceComparison:
                                        value=40, print_format="%.0f", keyboard_clamped=True, width=160)
                 self.bias = dcg.Slider(ctx, label="Curve bias", min_value=0, max_value=1,
                                        value=0.5, print_format="%.2f", keyboard_clamped=True, width=160)
+                self.adaptive = dcg.Checkbox(ctx, label="Adaptive bend", value=False)
+                self.outward = dcg.Checkbox(ctx, label="Bow away from group", value=False)
             self.status = dcg.Text(ctx, value="Warmup: 0/30; samples: 0/120")
             self.timings = dcg.Text(ctx, value="Viewport timings: waiting for 120 samples")
             self.geometry = dcg.Text(ctx, value="Rendered vertices: 0; indices: 0")
@@ -110,20 +116,25 @@ class PerformanceComparison:
         self.sample_frames = 0
 
     def update_workload(self, settings):
-        count, mode, bend, bias, vsync = settings
-        _, old_mode, old_bend, old_bias, old_vsync = self.settings
+        count, mode, bend, bias, vsync, adaptive, outward = settings
+        _, old_mode, old_bend, old_bias, old_vsync, old_adaptive, old_outward = self.settings
         if vsync != old_vsync:
             self.ctx.viewport.vsync = vsync
         while len(self.links) > count:
             self.links.pop().delete_item()
         effective_bend = bend if mode == "Curved" else 0.0
         old_effective_bend = old_bend if old_mode == "Curved" else 0.0
-        if effective_bend != old_effective_bend or bias != old_bias:
+        if (effective_bend != old_effective_bend or bias != old_bias or
+                adaptive != old_adaptive or outward != old_outward):
             for link in self.links:
                 if effective_bend != old_effective_bend:
                     link.bend_px = effective_bend
                 if bias != old_bias:
                     link.curve_bias = bias
+                if adaptive != old_adaptive:
+                    link.bend_ratio = 0.15 if adaptive else None
+                if outward != old_outward:
+                    link.curve_references = GROUP_REFERENCES if outward else ((), ())
         for i in range(len(self.links), count):
             # Integer modular sequences make every prefix repeatable in both modes.
             p1 = (0.25 + 2.5 * ((i * 37) % 997) / 996,
@@ -133,7 +144,9 @@ class PerformanceComparison:
             self.links.append(dcg.DrawPlotLink(
                 self.ctx, parent=self.overlay, p1=p1, p2=p2,
                 p2_axes=(dcg.Axis.X1, dcg.Axis.Y2), color=LINK_COLOR,
-                thickness_px=1.5, bend_px=effective_bend, curve_bias=bias))
+                thickness_px=1.5, bend_px=effective_bend, curve_bias=bias,
+                bend_ratio=0.15 if adaptive else None,
+                curve_references=GROUP_REFERENCES if outward else ((), ())))
         self.settings = settings
 
     def display(self, metrics):
@@ -161,7 +174,7 @@ class PerformanceComparison:
     def after_frame(self, metrics):
         selected_tab = next((tab for tab in self.tabs if tab.value), None)
         settings = (int(self.count.value), self.mode.value, self.bend.value,
-                    self.bias.value, self.vsync.value)
+                    self.bias.value, self.vsync.value, self.adaptive.value, self.outward.value)
         changed = settings != self.settings or selected_tab is not self.selected_tab
         if settings != self.settings:
             self.update_workload(settings)
@@ -201,12 +214,15 @@ def build_demo(ctx):
                     dcg.Text(ctx, value="Yellow: both arrows", color=ARROW_BOTH)
                 with dcg.HorizontalLayout(ctx):
                     scatter_bend = dcg.Slider(ctx, label="Arrow bend (px)", min_value=-150,
-                                              max_value=150, value=50, print_format="%.0f",
+                                              max_value=150, value=60, print_format="%.0f",
                                               keyboard_clamped=True, width=200)
                     scatter_bias = dcg.Slider(ctx, label="Arrow bias", min_value=0, max_value=1,
                                               value=0.5, print_format="%.2f",
                                               keyboard_clamped=True, width=200)
-                    dcg.Text(ctx, value="Gray stays straight; arrowheads follow curve tangents.")
+                    scatter_adaptive = dcg.Checkbox(ctx, label="Adaptive bend", value=False)
+                    scatter_outward = dcg.Checkbox(ctx, label="Bow away from group", value=False)
+                dcg.Text(ctx, value="Gray stays straight. Adaptive: 0.15, max 60 px. "
+                         "Green and purple bow away from the group.")
                 with dcg.Plot(ctx, label="Scatter", width=-1, height=-1,
                               no_title=True) as scatter:
                     set_axes(scatter)
@@ -223,15 +239,15 @@ def build_demo(ctx):
                                                 warning_size_px=WARNING_SIZE_PX)
                         p1_arrow = dcg.DrawPlotLink(ctx, p1=(1, 6), p2=(3, 1040),
                                                     p2_axes=(dcg.Axis.X1, dcg.Axis.Y2),
-                                                    color=ARROW_P1, thickness_px=2, bend_px=50,
+                                                    color=ARROW_P1, thickness_px=2, bend_px=60,
                                                     arrow_p1=True, arrow_size_px=ARROW_SIZE_PX)
                         p2_arrow = dcg.DrawPlotLink(ctx, p1=(3, 14), p2=(5, 1160),
                                                     p2_axes=(dcg.Axis.X1, dcg.Axis.Y2),
-                                                    color=ARROW_P2, thickness_px=2, bend_px=50,
+                                                    color=ARROW_P2, thickness_px=2, bend_px=60,
                                                     arrow_p2=True, arrow_size_px=ARROW_SIZE_PX)
                         both_arrows = dcg.DrawPlotLink(ctx, p1=(4, 17), p2=(5.5, 1180),
                                                        p2_axes=(dcg.Axis.X1, dcg.Axis.Y2),
-                                                       color=ARROW_BOTH, thickness_px=2, bend_px=50,
+                                                       color=ARROW_BOTH, thickness_px=2, bend_px=60,
                                                        arrow_p1=True, arrow_p2=True,
                                                        arrow_size_px=ARROW_SIZE_PX)
                         scatter_links = [link, p1_arrow, p2_arrow, both_arrows]
@@ -247,10 +263,18 @@ def build_demo(ctx):
                 def bias_changed(sender, target, value):
                     for arrow_link in (p1_arrow, p2_arrow, both_arrows):
                         arrow_link.curve_bias = value
+                def adaptive_changed(sender, target, value):
+                    for arrow_link in (p1_arrow, p2_arrow, both_arrows):
+                        arrow_link.bend_ratio = 0.15 if value else None
+                def outward_changed(sender, target, value):
+                    for arrow_link in (p1_arrow, p2_arrow, both_arrows):
+                        arrow_link.curve_references = GROUP_REFERENCES if value else ((), ())
                 axis_control.callback = axis_changed
                 series_control.callback = series_changed
                 scatter_bend.callback = bend_changed
                 scatter_bias.callback = bias_changed
+                scatter_adaptive.callback = adaptive_changed
+                scatter_outward.callback = outward_changed
 
             with dcg.Tab(ctx, label="Candles and Quotes") as candles_tab:
                 dcg.Text(ctx, value="Candle 2 close to quote 2 center. "

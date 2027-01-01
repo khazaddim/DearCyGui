@@ -2598,7 +2598,9 @@ cdef class DrawPlotLink(drawingItem):
     Draws a straight or curved link between independently axis-bound plot coordinates.
 
     Bend is the signed maximum screen-space displacement from the directed chord;
-    bias controls the shape without moving either endpoint. Arrowheads point outward
+    bias controls the shape without moving either endpoint. An optional bend ratio
+    caps displacement relative to chord length, and optional axis-bound references
+    choose the side away from their screen-space centroid. Arrowheads point outward
     along the path's endpoint tangents. Sizes are in draw-list pixels.
 
     Only active DrawInPlot drawing children render. The link never contributes to
@@ -2707,6 +2709,66 @@ cdef class DrawPlotLink(drawingItem):
         self._bend_px = value
 
     @property
+    def bend_ratio(self):
+        """Optional finite nonnegative cap on bend as a fraction of screen chord length."""
+        cdef unique_lock[DCGMutex] m
+        lock_gil_friendly(m, self.mutex)
+        return self._bend_ratio if self._has_bend_ratio else None
+    @bend_ratio.setter
+    def bend_ratio(self, value):
+        cdef double ratio
+        cdef unique_lock[DCGMutex] m
+        if value is not None:
+            ratio = value
+            if not isfinite(ratio) or ratio < 0.:
+                raise ValueError("Plot link bend ratio must be finite and nonnegative")
+        lock_gil_friendly(m, self.mutex)
+        if value is None:
+            self._has_bend_ratio = False
+        else:
+            self._bend_ratio = ratio
+            self._has_bend_ratio = True
+
+    @property
+    def curve_references(self):
+        """Detached (points, axes) snapshot used to route away from their screen centroid.
+
+        Each point has its own (X, Y) axis pair. Unavailable references are ignored
+        at draw time; empty sequences retain the signed manual bend.
+        """
+        cdef unique_lock[DCGMutex] m
+        cdef size_t i
+        cdef list points = []
+        cdef list axes = []
+        lock_gil_friendly(m, self.mutex)
+        for i in range(self._curve_references.size()):
+            points.append((self._curve_references[i].point[0], self._curve_references[i].point[1]))
+            axes.append((make_Axis(self._curve_references[i].axes[0]), make_Axis(self._curve_references[i].axes[1])))
+        return (tuple(points), tuple(axes))
+    @curve_references.setter
+    def curve_references(self, value):
+        cdef vector[PlotLinkReference] references
+        cdef PlotLinkReference reference
+        cdef Py_ssize_t i, count
+        cdef unique_lock[DCGMutex] m
+        if isinstance(value, (str, bytes)) or PySequence_Check(value) == 0 or len(value) != 2:
+            raise TypeError("Plot link curve references must be a pair of sequences")
+        points, axes = value
+        if isinstance(points, (str, bytes)) or PySequence_Check(points) == 0 or \
+           isinstance(axes, (str, bytes)) or PySequence_Check(axes) == 0:
+            raise TypeError("Plot link curve references must be a pair of sequences")
+        count = len(points)
+        if count != len(axes):
+            raise ValueError("Plot link curve reference points and axes must have equal lengths")
+        references.reserve(count)
+        for i in range(count):
+            read_link_point(reference.point, points[i])
+            read_link_axes(reference.axes, axes[i])
+            references.push_back(reference)
+        lock_gil_friendly(m, self.mutex)
+        self._curve_references.swap(references)
+
+    @property
     def curve_bias(self):
         """Curve shape in [0, 1]; 0.5 is symmetric, smaller values favor p1."""
         cdef unique_lock[DCGMutex] m
@@ -2808,6 +2870,10 @@ cdef class DrawPlotLink(drawingItem):
         cdef double dx, dy, length, head_length, ux, uy, tangent_length
         cdef double nx, ny, bend, c1x, c1y, c2x, c2y, tangent_scale
         cdef double warning_half, x_min, x_max, y_min, y_max
+        cdef double centroid_x, centroid_y, dot
+        cdef size_t i, reference_count
+        cdef PlotLinkReference* reference
+        cdef imgui.ImVec2 pixel
         cdef bint curved, large_curve
         if self.context.viewport.enabled_axes[self._p1_axes[0]] and \
            self.context.viewport.enabled_axes[self._p1_axes[1]] and \
@@ -2825,28 +2891,60 @@ cdef class DrawPlotLink(drawingItem):
         if p1_available and p2_available:
             dx = <double>p2.x - <double>p1.x
             dy = <double>p2.y - <double>p1.y
-            curved = self._bend_px != 0. and (dx != 0. or dy != 0.)
+            curved = self._bend_px != 0. and (dx != 0. or dy != 0.) and \
+                     (not self._has_bend_ratio or self._bend_ratio != 0.)
             if curved or self._arrow_p1 or self._arrow_p2:
                 length = sqrt(dx * dx + dy * dy)
             if curved:
+                bend = fabs(self._bend_px)
+                # Compare before multiplying, so very large ratios cannot overflow.
+                if self._has_bend_ratio and self._bend_ratio < bend / length:
+                    bend = self._bend_ratio * length
+                curved = bend != 0.
+            if curved:
                 nx = -dy / length
                 ny = dx / length
+                if self._bend_px < 0.:
+                    bend = -bend
+                reference_count = 0
+                centroid_x = 0.
+                centroid_y = 0.
+                for i in range(self._curve_references.size()):
+                    reference = &self._curve_references[i]
+                    if not self.context.viewport.enabled_axes[reference.axes[0]] or \
+                       not self.context.viewport.enabled_axes[reference.axes[1]] or \
+                       not isfinite(reference.point[0]) or not isfinite(reference.point[1]):
+                        continue
+                    pixel = implot.PlotToPixels(reference.point[0], reference.point[1],
+                                                reference.axes[0], reference.axes[1])
+                    if not isfinite(pixel.x) or not isfinite(pixel.y):
+                        continue
+                    reference_count += 1
+                    centroid_x += (<double>pixel.x - centroid_x) / reference_count
+                    centroid_y += (<double>pixel.y - centroid_y) / reference_count
+                if reference_count:
+                    dot = nx * ((<double>p1.x + <double>p2.x) * 0.5 - centroid_x) + \
+                          ny * ((<double>p1.y + <double>p2.y) * 0.5 - centroid_y)
+                    if dot < 0. or (dot == 0. and (nx < 0. or (nx == 0. and ny > 0.))):
+                        bend = -fabs(bend)
+                    else:
+                        bend = fabs(bend)
                 # ImGui's adaptive tessellator squares float cross products.
                 # Large curves are subdivided in scaled double precision and
                 # culled against the clip rectangle before native submission.
-                bend = fmin(fmax(self._bend_px, -<double>FLT_MAX), <double>FLT_MAX)
-                c1x = <double>p1.x + dx / 3. + nx * bend * self._curve_weight1
-                c1y = <double>p1.y + dy / 3. + ny * bend * self._curve_weight1
-                c2x = <double>p1.x + 2. * dx / 3. + nx * bend * self._curve_weight2
-                c2y = <double>p1.y + 2. * dy / 3. + ny * bend * self._curve_weight2
-                large_curve = fabs(self._bend_px) > <double>FLT_MAX or \
+                tangent_scale = fmin(fmax(bend, -<double>FLT_MAX), <double>FLT_MAX)
+                c1x = <double>p1.x + dx / 3. + nx * tangent_scale * self._curve_weight1
+                c1y = <double>p1.y + dy / 3. + ny * tangent_scale * self._curve_weight1
+                c2x = <double>p1.x + 2. * dx / 3. + nx * tangent_scale * self._curve_weight2
+                c2y = <double>p1.y + 2. * dy / 3. + ny * tangent_scale * self._curve_weight2
+                large_curve = fabs(bend) > <double>FLT_MAX or \
                    fabs(p1.x) > 1.e8 or fabs(p1.y) > 1.e8 or \
                    fabs(p2.x) > 1.e8 or fabs(p2.y) > 1.e8 or \
                    fabs(c1x) > 1.e8 or fabs(c1y) > 1.e8 or \
                    fabs(c2x) > 1.e8 or fabs(c2y) > 1.e8
                 if large_curve:
                     draw_large_link_curve(list_ptr, p1, p2, dx, dy, nx, ny,
-                                          self._bend_px, self._curve_weight1,
+                                          bend, self._curve_weight1,
                                           self._curve_weight2, self._color, thickness)
                 else:
                     control1 = imgui.ImVec2(<float>c1x, <float>c1y)
@@ -2859,9 +2957,9 @@ cdef class DrawPlotLink(drawingItem):
                 head_length = fmin(head_length, length if not (self._arrow_p1 and self._arrow_p2) else length * 0.5)
                 if self._arrow_p1:
                     if curved and large_curve and self._curve_weight1 != 0.:
-                        tangent_scale = fmax(length, fabs(self._bend_px))
-                        ux = dx / tangent_scale / 3. + nx * (self._bend_px / tangent_scale) * self._curve_weight1
-                        uy = dy / tangent_scale / 3. + ny * (self._bend_px / tangent_scale) * self._curve_weight1
+                        tangent_scale = fmax(length, fabs(bend))
+                        ux = dx / tangent_scale / 3. + nx * (bend / tangent_scale) * self._curve_weight1
+                        uy = dy / tangent_scale / 3. + ny * (bend / tangent_scale) * self._curve_weight1
                         tangent_scale = fmax(fabs(ux), fabs(uy))
                         if tangent_scale != 0.:
                             ux /= tangent_scale
@@ -2877,9 +2975,9 @@ cdef class DrawPlotLink(drawingItem):
                     draw_link_arrowhead(list_ptr, p1, ux / tangent_length, uy / tangent_length, head_length, self._color, thickness)
                 if self._arrow_p2:
                     if curved and large_curve and self._curve_weight2 != 0.:
-                        tangent_scale = fmax(length, fabs(self._bend_px))
-                        ux = -dx / tangent_scale / 3. + nx * (self._bend_px / tangent_scale) * self._curve_weight2
-                        uy = -dy / tangent_scale / 3. + ny * (self._bend_px / tangent_scale) * self._curve_weight2
+                        tangent_scale = fmax(length, fabs(bend))
+                        ux = -dx / tangent_scale / 3. + nx * (bend / tangent_scale) * self._curve_weight2
+                        uy = -dy / tangent_scale / 3. + ny * (bend / tangent_scale) * self._curve_weight2
                         tangent_scale = fmax(fabs(ux), fabs(uy))
                         if tangent_scale != 0.:
                             ux /= tangent_scale

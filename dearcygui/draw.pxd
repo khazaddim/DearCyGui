@@ -3,6 +3,11 @@ from .c_types cimport double2, float2, DCGVector, DCGString
 from .texture cimport Texture, Pattern
 
 from libc.stdint cimport uint32_t, int32_t
+from libcpp.vector cimport vector
+
+cdef struct PlotLinkReference:
+    double[2] point
+    int32_t[2] axes
 
 cdef class ViewportDrawList(drawingItem):
     cdef bint _front
@@ -137,6 +142,9 @@ cdef class DrawPlotLink(drawingItem):
     cdef uint32_t _color
     cdef double _thickness_px
     cdef double _bend_px
+    cdef double _bend_ratio
+    cdef bint _has_bend_ratio
+    cdef vector[PlotLinkReference] _curve_references
     cdef double _curve_bias
     cdef double _curve_weight1
     cdef double _curve_weight2

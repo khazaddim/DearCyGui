@@ -202,11 +202,14 @@ def curve_geometry(a, b, bend, bias):
     return normal, c1, c2
 
 
-def assert_curve_geometry(frame, a, b, bend, bias):
+def assert_curve_geometry(frame, a, b, bend, bias, color=MAGENTA, exclude_ends_px=0):
     normal, c1, c2 = curve_geometry(a, b, bend, bias)
-    y, x = np.where(pixels(frame, MAGENTA))
+    y, x = np.where(pixels(frame, color))
     assert len(x) > 10
     points = np.column_stack((x, y))
+    if exclude_ends_px:
+        points = points[(np.linalg.norm(points - a, axis=1) > exclude_ends_px) &
+                        (np.linalg.norm(points - b, axis=1) > exclude_ends_px)]
     chord = b - a
     along = (points - a) @ chord / (chord @ chord)
     displacement = (points - a) @ normal
@@ -705,6 +708,11 @@ def test_link_never_fits_and_ordinary_draws_keep_their_axes(ctx):
     item.p1 = (1, 2)
     item.p2 = (float("nan"), 900)
     assert fit() == baseline
+    item.p1, item.p2 = (2, 3), (7, 150)
+    item.bend_px, item.bend_ratio, item.curve_bias = -80, 0.15, 0.25
+    item.curve_references = (((-1000, -1000), (1000, 9000)),
+                             ((dcg.Axis.X1, dcg.Axis.Y1), (dcg.Axis.X1, dcg.Axis.Y2)))
+    assert fit() == baseline
 
 
 def test_outside_plot_and_ordinary_lines_before_and_after_link(ctx):
@@ -766,7 +774,15 @@ def test_performance_demo_workload_and_measurement_controls(ctx):
     performance.bend.value, performance.bias.value = 60, 0.25
     performance.after_frame(metrics)
     assert all(item.bend_px == 60 and item.curve_bias == 0.25 for item in links)
-
+    for adaptive, outward in ((True, False), (True, True), (False, True), (False, False)):
+        performance.adaptive.value, performance.outward.value = adaptive, outward
+        performance.after_frame(metrics)
+        assert tuple(performance.links) == links
+        assert all(item.bend_px == 60 and item.curve_bias == 0.25 for item in links)
+        assert all(item.bend_ratio == (0.15 if adaptive else None) for item in links)
+        expected = reference_snapshot(demo.GROUP_REFERENCES if outward else ((), ()))
+        assert all(reference_snapshot(item.curve_references) == expected for item in links)
+ 
     for _ in range(demo.WARMUP_FRAMES):
         performance.after_frame(metrics)
     assert performance.warmup == demo.WARMUP_FRAMES and not performance.samples
@@ -826,6 +842,18 @@ def test_standalone_demo_tabs_fill_and_controls(ctx):
     arrow_links = link.parent.children[1:]
     assert [(item.arrow_p1, item.arrow_p2) for item in arrow_links] == [(True, False), (False, True), (True, True)]
     assert all(item.arrow_size_px == demo.ARROW_SIZE_PX for item in arrow_links)
+    bend_control, bias_control, adaptive, outward = scatter_tab.children[2].children
+    for control, value in ((bend_control, -45), (bias_control, 0.25)):
+        control.callback[0](control, None, value)
+    for adaptive_value, outward_value in ((True, False), (True, True), (False, True), (False, False)):
+        adaptive.callback[0](adaptive, None, adaptive_value)
+        outward.callback[0](outward, None, outward_value)
+        assert all(item.bend_px == -45 and item.curve_bias == 0.25 for item in arrow_links)
+        assert all(item.bend_ratio == (0.15 if adaptive_value else None) for item in arrow_links)
+        expected = reference_snapshot(demo.GROUP_REFERENCES if outward_value else ((), ()))
+        assert all(reference_snapshot(item.curve_references) == expected for item in arrow_links)
+    assert link.bend_px == 0 and link.bend_ratio is None
+    assert reference_snapshot(link.curve_references) == ((), ())
     assert candle_link.arrow_p2 and not candle_link.arrow_p1
     assert candle_link.arrow_size_px == demo.ARROW_SIZE_PX
     assert primary.axes == (dcg.Axis.X1, dcg.Axis.Y1)
@@ -871,3 +899,294 @@ def test_standalone_demo_tabs_fill_and_controls(ctx):
     render(ctx, 5)
     assert candles.state.rect_size.x > previous_size.x + 150
     assert candles.state.rect_size.y > previous_size.y + 75
+
+
+def reference_snapshot(value):
+    points, axes = value
+    return tuple(tuple(point) for point in points), tuple(tuple(pair) for pair in axes)
+
+
+def test_adaptive_routing_api_validation_and_detached_snapshots():
+    context = dcg.Context()
+    item = dcg.DrawPlotLink(context, attach=False)
+    assert item.bend_ratio is None
+    assert reference_snapshot(item.curve_references) == ((), ())
+    points = [[1, 2], [float("nan"), float("inf")]]
+    axes = [["x1", "y1"], ["x3", "y3"]]
+    item.configure(bend_px=-42, bend_ratio=0.15, curve_bias=0.25,
+                   curve_references=(points, axes))
+    saved = reference_snapshot(item.curve_references)
+    assert saved[0][0] == (1, 2)
+    assert np.isnan(saved[0][1][0]) and np.isposinf(saved[0][1][1])
+    assert saved[1] == ((dcg.Axis.X1, dcg.Axis.Y1), (dcg.Axis.X3, dcg.Axis.Y3))
+    points[0][0], axes[0][0] = 99, "x2"
+    assert reference_snapshot(item.curve_references)[0][0] == (1, 2)
+    assert reference_snapshot(item.curve_references)[1][0] == (dcg.Axis.X1, dcg.Axis.Y1)
+    snapshot = item.curve_references
+    try:
+        snapshot[0][0][0] = 123
+    except (TypeError, AttributeError):
+        pass  # An immutable snapshot is detached too.
+    assert reference_snapshot(item.curve_references)[0][0] == (1, 2)
+    for bad in (-0.01, float("nan"), float("inf"), -float("inf"), "bad"):
+        with pytest.raises((TypeError, ValueError)):
+            item.bend_ratio = bad
+        assert item.bend_ratio == pytest.approx(0.15)
+    for bad in (None, (), ((),), ((), (), ()), ([(1, 2)], ()),
+                ([(1, 2), (3,)], [(0, 3), (0, 3)]),
+                ([(1, 2), (3, "bad")], [(0, 3), (0, 3)]),
+                ([(1, 2)], [(0,)]), ([(1, 2)], [(3, 0)]),
+                ([(1, 2)], [(0, 2)]), ([(1, 2)], [(0, "bad")]),
+                ([(1, 2)], [(0, 4294967296)])):
+        with pytest.raises((TypeError, ValueError)):
+            item.curve_references = bad
+        current = reference_snapshot(item.curve_references)
+        assert current[0][0] == saved[0][0]
+        assert np.isnan(current[0][1][0]) and np.isposinf(current[0][1][1])
+        assert current[1] == saved[1]
+    item.curve_references = ((), ())
+    item.bend_ratio = None
+    assert reference_snapshot(item.curve_references) == ((), ())
+    assert item.bend_px == -42 and item.curve_bias == 0.25
+    constructed = dcg.DrawPlotLink(context, attach=False, bend_ratio=0,
+                                   curve_references=([(3, 4)], [("x2", "y3")]))
+    assert constructed.bend_ratio == 0
+    assert reference_snapshot(constructed.curve_references) == (
+        ((3, 4),), ((dcg.Axis.X2, dcg.Axis.Y3),))
+
+
+@pytest.mark.parametrize("bias", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("bend", [-35.0, 35.0])
+def test_adaptive_bend_short_long_zero_and_coincident_recovery(ctx, bend, bias):
+    target = plot(ctx, secondary=False)
+    container = overlay(ctx, target)
+    marker(ctx, container, (2, 5), CYAN)
+    second = marker(ctx, container, (3, 5), ORANGE)
+    item = dcg.DrawPlotLink(ctx, parent=container, p1=(2, 5), p2=(3, 5),
+                            color=MAGENTA, thickness_px=2, bend_px=bend,
+                            curve_bias=bias, bend_ratio=0.15)
+    render(ctx, 5)
+    frame = image(ctx)
+    a, b = center(frame, CYAN), center(frame, ORANGE)
+    assert_curve_geometry(frame, a, b, np.sign(bend) * 0.15 * np.linalg.norm(b - a), bias)
+    item.bend_ratio = None
+    render(ctx, 1)
+    assert_curve_geometry(image(ctx), a, b, bend, bias)
+    item.bend_ratio = 1e308
+    render(ctx, 1)
+    assert_curve_geometry(image(ctx), a, b, bend, bias)
+    item.bend_ratio = 0.15
+    second.center = item.p2 = (8, 5)
+    render(ctx, 1)
+    frame = image(ctx)
+    a, b = center(frame, CYAN), center(frame, ORANGE)
+    assert_curve_geometry(frame, a, b, bend, bias)
+    item.bend_ratio = None
+    render(ctx, 1)
+    assert_curve_geometry(image(ctx), a, b, bend, bias)
+    item.bend_ratio = 0
+    render(ctx, 1)
+    straight = pixels(image(ctx), MAGENTA)
+    item.bend_px = 0
+    render(ctx, 1)
+    assert np.array_equal(pixels(image(ctx), MAGENTA), straight)
+    item.bend_px, item.bend_ratio = bend, 0.15
+    item.p2 = item.p1
+    item.arrow_p1 = item.arrow_p2 = True
+    render(ctx, 1)
+    coincident = pixels(image(ctx), MAGENTA)
+    item.arrow_p1 = item.arrow_p2 = False
+    render(ctx, 1)
+    assert np.array_equal(pixels(image(ctx), MAGENTA), coincident)
+    item.p2 = (8, 5)
+    render(ctx, 1)
+    assert_curve_geometry(image(ctx), a, b, bend, bias)
+    assert tuple(item.p1) == (2, 5) and tuple(item.p2) == (8, 5)
+    assert item.bend_px == bend and item.curve_bias == bias
+
+
+def test_outward_ties_opposite_sides_and_unavailable_recovery(ctx):
+    target = plot(ctx)
+    container = overlay(ctx, target)
+    first = marker(ctx, container, (2, 5), CYAN)
+    second = marker(ctx, container, (8, 5), ORANGE)
+    item = dcg.DrawPlotLink(ctx, parent=container, p1=(2, 5), p2=(8, 5),
+                            color=MAGENTA, thickness_px=2, bend_px=-35,
+                            curve_references=([(5, 5)], [(dcg.Axis.X1, dcg.Axis.Y1)]))
+    render(ctx, 5)
+    frame = image(ctx)
+    a, b = center(frame, CYAN), center(frame, ORANGE)
+    assert_curve_geometry(frame, a, b, -35, 0.5)  # Horizontal tie goes up.
+    item.curve_references = ([(5, 20)], [(dcg.Axis.X1, dcg.Axis.Y1)])
+    render(ctx, 1)
+    assert_curve_geometry(image(ctx), a, b, 35, 0.5)  # Off-plot references count.
+    item.curve_references = ([(5, -10)], [(dcg.Axis.X1, dcg.Axis.Y1)])
+    render(ctx, 1)
+    assert_curve_geometry(image(ctx), a, b, -35, 0.5)
+    first.center = item.p1 = (5, 2)
+    second.center = item.p2 = (5, 8)
+    item.curve_references = ([(5, 5)], [(dcg.Axis.X1, dcg.Axis.Y1)])
+    render(ctx, 1)
+    frame = image(ctx)
+    a, b = center(frame, CYAN), center(frame, ORANGE)
+    assert_curve_geometry(frame, a, b, 35, 0.5)  # Vertical tie goes right.
+    first.center = item.p1 = (2, 5)
+    second.center = item.p2 = (8, 5)
+    item.curve_references = ([(5, 180)], [(dcg.Axis.X1, dcg.Axis.Y2)])
+    render(ctx, 1)
+    frame = image(ctx)
+    a, b = center(frame, CYAN), center(frame, ORANGE)
+    assert_curve_geometry(frame, a, b, 35, 0.5)
+    target.Y2.enabled = False
+    render(ctx, 1)
+    frame = image(ctx)
+    a, b = center(frame, CYAN), center(frame, ORANGE)
+    assert_curve_geometry(frame, a, b, -35, 0.5)
+    target.Y2.enabled = True
+    render(ctx, 1)
+    frame = image(ctx)
+    a, b = center(frame, CYAN), center(frame, ORANGE)
+    assert_curve_geometry(frame, a, b, 35, 0.5)
+    for point in ((float("nan"), 180), (5, float("inf")), (1e300, 180)):
+        item.curve_references = ([point], [(dcg.Axis.X1, dcg.Axis.Y2)])
+        render(ctx, 1)
+        assert_curve_geometry(image(ctx), a, b, -35, 0.5)
+    item.curve_references = ([(5, 180)], [(dcg.Axis.X1, dcg.Axis.Y2)])
+    render(ctx, 1)
+    assert_curve_geometry(image(ctx), a, b, 35, 0.5)
+
+
+def test_routing_modes_same_frame_mixed_axis_transforms_and_tangents(ctx):
+    target = plot(ctx)
+    target.X2.enabled = True
+    target.X2.min, target.X2.max = 0, 10
+    target.X2.no_initial_fit = True
+    primary = overlay(ctx, target)
+    secondary = overlay(ctx, target, axes=(dcg.Axis.X2, dcg.Axis.Y2))
+    marker(ctx, primary, (2, 3), CYAN)
+    second = marker(ctx, primary, (8, 7), ORANGE)
+    marker(ctx, primary, (5, 5), GREEN)
+    blue = (40, 120, 255, 255)
+    marker(ctx, secondary, (5, 160), blue)
+    refs = ([(5, 5), (5, 160)], [(dcg.Axis.X1, dcg.Axis.Y1),
+                                 (dcg.Axis.X2, dcg.Axis.Y2)])
+    item = dcg.DrawPlotLink(ctx, parent=primary, p1=(2, 3), p2=(8, 7),
+                            color=MAGENTA, thickness_px=2, bend_px=-50, curve_bias=0.25,
+                            arrow_size_px=18)
+    render(ctx, 5)
+
+    def check(ratio, outward, arrows=False):
+        frame = image(ctx)
+        a, b = center(frame, CYAN), center(frame, ORANGE)
+        normal = np.array([-(b - a)[1], (b - a)[0]]) / np.linalg.norm(b - a)
+        magnitude = 50 if ratio is None else min(50, ratio * np.linalg.norm(b - a))
+        if outward:
+            centroid = (center(frame, GREEN) + center(frame, blue)) / 2
+            dot = np.dot(normal, (a + b) / 2 - centroid)
+            assert abs(dot) > 2  # Avoid approximating an exact tie with rasterized markers.
+            bend = np.copysign(magnitude, dot)
+        else:
+            bend = -magnitude
+        c1, c2 = assert_curve_geometry(frame, a, b, bend, 0.25,
+                                        exclude_ends_px=24 if arrows else 0)
+        if arrows:
+            assert_arrow_corners(frame, a, c1, 18)
+            assert_arrow_corners(frame, b, c2, 18)
+        assert item.bend_px == -50 and item.curve_bias == 0.25
+
+    check(None, False)
+    item.bend_ratio = 0.06
+    render(ctx, 1)
+    check(0.06, False)
+    item.curve_references = refs
+    render(ctx, 1)
+    check(0.06, True)
+    item.bend_ratio = None
+    render(ctx, 1)
+    check(None, True)
+    item.bend_ratio = 0.06
+    item.arrow_p1 = item.arrow_p2 = True
+    target.Y2.min, target.Y2.max = 130, 230
+    render(ctx, 1)
+    check(0.06, True, arrows=True)
+    target.X2.min, target.X2.max = 1, 11
+    render(ctx, 1)
+    check(0.06, True, arrows=True)
+    target.X1.min, target.X1.max = 1, 11
+    render(ctx, 1)
+    check(0.06, True, arrows=True)
+    target.X1.min, target.X1.max = 1, 9
+    render(ctx, 1)
+    check(0.06, True, arrows=True)
+    target.X1.min, target.X1.max = 0, 10
+    target.width, target.height = 720, 500
+    render(ctx, 1)
+    check(0.06, True, arrows=True)
+    assert tuple(item.p1) == (2, 3) and tuple(item.p2) == (8, 7)
+    second.show = False
+    endpoint_overlay = overlay(ctx, target, axes=(dcg.Axis.X1, dcg.Axis.Y2))
+    marker(ctx, endpoint_overlay, (8, 150), ORANGE)
+    item.p2, item.p2_axes = (8, 150), (dcg.Axis.X1, dcg.Axis.Y2)
+    target.Y2.min, target.Y2.max = 110, 210
+    render(ctx, 1)
+    check(0.06, True, arrows=True)
+    assert tuple(item.p1) == (2, 3) and tuple(item.p2) == (8, 150)
+    item.arrow_p1 = item.arrow_p2 = False
+    item.curve_references = ((), ())
+    render(ctx, 1)
+    check(0.06, False)
+    item.bend_ratio = None
+    render(ctx, 1)
+    check(None, False)
+
+
+def test_links_on_opposite_sides_bow_away_from_shared_group(ctx):
+    target = plot(ctx, secondary=False)
+    container = overlay(ctx, target)
+    blue, gold = (40, 120, 255, 255), (255, 220, 0, 255)
+    for point, color in (((2, 7), CYAN), ((8, 7), ORANGE),
+                         ((2, 3), GREEN), ((8, 3), blue)):
+        marker(ctx, container, point, color)
+    refs = ([(5, 5)], [(dcg.Axis.X1, dcg.Axis.Y1)])
+    upper = dcg.DrawPlotLink(ctx, parent=container, p1=(2, 7), p2=(8, 7),
+                             color=MAGENTA, thickness_px=2, bend_px=35,
+                             curve_references=refs)
+    lower = dcg.DrawPlotLink(ctx, parent=container, p1=(2, 3), p2=(8, 3),
+                             color=gold, thickness_px=2, bend_px=35,
+                             curve_references=refs)
+    render(ctx, 5)
+    frame = image(ctx)
+    assert_curve_geometry(frame, center(frame, CYAN), center(frame, ORANGE), -35, 0.5)
+    assert_curve_geometry(frame, center(frame, GREEN), center(frame, blue), 35, 0.5, gold)
+    assert tuple(upper.p1) == (2, 7) and tuple(lower.p2) == (8, 3)
+
+
+def test_adaptive_outward_curve_uses_plot_clip_rectangle(ctx):
+    target = plot(ctx, secondary=False)
+    container = overlay(ctx, target)
+    marker(ctx, container, (2, 2), CYAN)
+    marker(ctx, container, (8, 8), ORANGE)
+    item = dcg.DrawPlotLink(ctx, parent=container, p1=(-3, 5), p2=(13, 5),
+                            color=MAGENTA, thickness_px=2, bend_px=-100, bend_ratio=0.15,
+                            curve_references=([(5, 20)], [(dcg.Axis.X1, dcg.Axis.Y1)]))
+    render(ctx, 5)
+
+    def clipped_frame():
+        frame = image(ctx)
+        low, high = center(frame, CYAN), center(frame, ORANGE)
+        left, right = low[0] - (high[0] - low[0]) / 3, high[0] + (high[0] - low[0]) / 3
+        top, bottom = high[1] - (low[1] - high[1]) / 3, low[1] + (low[1] - high[1]) / 3
+        y, x = np.where(pixels(frame, MAGENTA))
+        assert len(x) > 10
+        assert np.all((x >= left - 3) & (x <= right + 3))
+        assert np.all((y >= top - 3) & (y <= bottom + 3))
+        return x, y, (left, right, top, bottom)
+
+    x, y, bounds = clipped_frame()
+    assert abs(min(x) - bounds[0]) <= 4 and abs(max(x) - bounds[1]) <= 4
+    item.p1, item.p2 = (2, 11), (8, 11)
+    item.bend_ratio = 0.5
+    render(ctx, 1)
+    x, y, bounds = clipped_frame()
+    assert abs(min(y) - bounds[2]) <= 4
+    assert max(y) > bounds[2] + 10
